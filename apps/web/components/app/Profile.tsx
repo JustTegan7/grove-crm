@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { TIERS, extractLinks, webHref } from "@grove/core";
+import { SOCIAL_KINDS, TIERS, formatSocials, parseSocials, webHref, type SocialLink } from "@grove/core";
 import {
   assignOwnerAction,
   deleteContactAction,
@@ -103,6 +103,35 @@ function Field({ name, label, value, type = "text", placeholder }: { name: strin
   );
 }
 
+function SocialsEditor({ initial }: { initial: string | null }) {
+  const [rows, setRows] = useState<SocialLink[]>(() => parseSocials(initial));
+  const used = new Set(rows.map((r) => r.kind));
+  const nextKind = SOCIAL_KINDS.find((k) => k !== "Other" && !used.has(k)) ?? "Other";
+  const set = (i: number, patch: Partial<SocialLink>) => setRows((r) => r.map((row, j) => (j === i ? { ...row, ...patch } : row)));
+  return (
+    <div>
+      <span className="label">Socials and listings</span>
+      <input type="hidden" name="social" value={formatSocials(rows)} />
+      <div className="space-y-2">
+        {rows.map((row, i) => {
+          const href = webHref(row.url);
+          return (
+            <div key={i} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <select aria-label="Site" value={row.kind} onChange={(e) => set(i, { kind: e.target.value as SocialLink["kind"] })} className="input w-auto shrink-0">
+                {SOCIAL_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+              <input aria-label={`${row.kind} link`} value={row.url} onChange={(e) => set(i, { url: e.target.value })} placeholder="Paste the link" className="input min-w-0 flex-1" />
+              {href && <a href={href} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold underline">Open</a>}
+              <button type="button" onClick={() => setRows((r) => r.filter((_, j) => j !== i))} className="btn btn-ghost btn-sm" aria-label={`Remove ${row.kind}`}>Remove</button>
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" onClick={() => setRows((r) => [...r, { kind: nextKind, url: "" }])} className="btn btn-soft btn-sm mt-2">+ Add social</button>
+    </div>
+  );
+}
+
 export function ProfileForm({ contact, isClient }: { contact: ProfileContact; isClient: boolean }) {
   const { act, pending } = useAct();
   return (
@@ -115,7 +144,7 @@ export function ProfileForm({ contact, isClient }: { contact: ProfileContact; is
           <Field name="niche" label="Niche" value={contact.niche} />
           <Field name="source" label="How we found them" value={contact.source} />
           <div>
-            <Field name="website" label="Website, Yelp or Facebook" value={contact.website} />
+            <Field name="website" label="Website" value={contact.website} placeholder="Their live site" />
             {webHref(contact.website) && <a href={webHref(contact.website)!} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-sm font-semibold underline">Open site</a>}
           </div>
         </div>
@@ -128,15 +157,7 @@ export function ProfileForm({ contact, isClient }: { contact: ProfileContact; is
           <Field name="phone" label="Business phone" value={contact.phone} type="tel" />
           <Field name="email" label="Email" value={contact.email} type="email" />
         </div>
-        <div>
-          <label className="label" htmlFor="f-social">Socials</label>
-          <textarea id="f-social" name="social" defaultValue={contact.social ?? ""} rows={2} className="input" placeholder="Instagram, Facebook, TikTok links" />
-          {extractLinks(contact.social).length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
-              {extractLinks(contact.social).map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="font-semibold underline">{l.label}</a>)}
-            </div>
-          )}
-        </div>
+        <SocialsEditor initial={contact.social} />
       </fieldset>
       <fieldset className="card space-y-4 p-5">
         <legend className="px-1 text-sm font-bold">Site and plan</legend>

@@ -26,7 +26,7 @@ export const contactFields = {
     .transform((v) => (v ? v.toLowerCase() : null))
     .refine((v) => v === null || z.email().safeParse(v).success, "Check the email"),
   website: optText(300),
-  social: optText(500),
+  social: optText(2000),
   tier: z
     .enum(TIERS)
     .optional()

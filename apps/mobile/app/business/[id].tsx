@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Body, Button, Card, Chip, Empty, Input, Screen } from "../../components/ui";
 import { api, upload } from "../../lib/api";
-import { dueLabel, extractLinks, firstName, renderMessage, webHref } from "../../lib/shared";
+import { dueLabel, firstName, renderMessage, socialLinks, webHref } from "../../lib/shared";
 import { callLink, mailLink, open, smsLink } from "../../lib/links";
 import { useMe, useSession } from "../../lib/session";
 import { useTheme } from "../../lib/theme";
@@ -104,9 +104,8 @@ export default function BusinessScreen() {
         </View>
         {c.phone && <Body small muted>{c.phone}</Body>}
         {c.email && <Body small muted>{c.email}</Body>}
-        {c.social && <Body small muted>{c.social}</Body>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
-          {extractLinks(c.social).map((l) => <Button key={l.href} small kind="soft" title={l.label} onPress={() => open(l.href).catch(() => setNotice("Could not open that link."))} />)}
+          {socialLinks(c.social).map((l) => <Button key={l.href} small kind="soft" title={l.label} onPress={() => open(l.href).catch(() => setNotice("Could not open that link."))} />)}
         </View>
       </Card>
 
