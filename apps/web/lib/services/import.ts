@@ -8,8 +8,9 @@ import {
   IMPORT_MAX_ROWS,
   IMPORT_PREVIEW_ROWS,
   chunk,
-  distinctStageValues,
+  distinctValues,
   guessMapping,
+  guessMember,
   guessStage,
   importOptionsInput,
   importStartEffects,
@@ -52,13 +53,32 @@ function canImport(ctx: Ctx) {
   requireRole(ctx, ["owner", "manager"]);
 }
 
-/** Step 1: headers, guessed fields and which columns look sensitive. */
+const SAMPLE_COUNT = 3;
+const SAMPLE_CHARS = 40;
+
+/** Up to three different example values per column, so people can see what a column holds while matching it. */
+function samplesOf(headers: string[], rows: Record<string, string>[]): string[][] {
+  return headers.map((h) => {
+    if (isSensitiveHeader(h)) return []; // never echo financing or credit data back
+    const seen: string[] = [];
+    for (const r of rows) {
+      const raw = (r[h] ?? "").trim();
+      const v = raw.length > SAMPLE_CHARS ? `${raw.slice(0, SAMPLE_CHARS)}...` : raw;
+      if (v && !seen.includes(v)) seen.push(v);
+      if (seen.length >= SAMPLE_COUNT) break;
+    }
+    return seen;
+  });
+}
+
+/** Step 1: headers, guessed fields, example values and which columns look sensitive. */
 export async function analyzeImport(ctx: Ctx, file: unknown) {
   canImport(ctx);
   const { headers, rows } = await parseCsv(file);
   return {
     headers,
     mapping: guessMapping(headers),
+    samples: samplesOf(headers, rows),
     sensitive: headers.filter(isSensitiveHeader),
     rowCount: rows.length,
   };
@@ -80,14 +100,20 @@ async function loadContext(ctx: Ctx, raw: unknown) {
   for (const v of Object.values(options.stageMap)) {
     if (v && !stages.some((s) => s.id === v)) throw new ImportError("One of the stage choices is not in this workspace.");
   }
+  for (const v of Object.values(options.ownerMap)) {
+    if (v && !members.some((m) => m.id === v)) throw new ImportError("One of the people picked is not on this team.");
+  }
   return { options, stages, steps, members, existing };
+}
+
+function columnOf(parsed: Parsed, options: ImportOptions, field: "stage" | "owner") {
+  const i = options.mapping.indexOf(field);
+  return i >= 0 ? parsed.headers[i] ?? null : null;
 }
 
 /** Fills in auto-matched stages for any CSV stage value the person has not mapped yet. */
 function resolveStageMap(parsed: Parsed, options: ImportOptions, stages: Awaited<ReturnType<typeof loadStages>>) {
-  const i = options.mapping.indexOf("stage");
-  const header = i >= 0 ? parsed.headers[i] ?? null : null;
-  const values = distinctStageValues(parsed.rows, header);
+  const values = distinctValues(parsed.rows, columnOf(parsed, options, "stage"));
   const stageMap: Record<string, string> = {};
   for (const v of values) {
     const k = v.toLowerCase();
@@ -96,18 +122,31 @@ function resolveStageMap(parsed: Parsed, options: ImportOptions, stages: Awaited
   return { values, stageMap };
 }
 
-function buildPlan(ctx: Ctx, parsed: Parsed, c: Awaited<ReturnType<typeof loadContext>>): { plan: ImportPlan; values: string[]; stageMap: Record<string, string> } {
+/** Same idea for the "Assigned to" column: auto-match teammates by email or name. */
+function resolveOwnerMap(parsed: Parsed, options: ImportOptions, members: Awaited<ReturnType<typeof loadMembers>>) {
+  const values = distinctValues(parsed.rows, columnOf(parsed, options, "owner"));
+  const ownerMap: Record<string, string> = {};
+  for (const v of values) {
+    const k = v.toLowerCase();
+    ownerMap[k] = k in options.ownerMap ? options.ownerMap[k] : guessMember(v, members);
+  }
+  return { values, ownerMap };
+}
+
+function buildPlan(ctx: Ctx, parsed: Parsed, c: Awaited<ReturnType<typeof loadContext>>) {
   if (!c.options.mapping.includes("name")) throw new ImportError("Pick which column is the business name.");
   const { values, stageMap } = resolveStageMap(parsed, c.options, c.stages);
-  const plan = planImport({
+  const owners = resolveOwnerMap(parsed, c.options, c.members);
+  const plan: ImportPlan = planImport({
     headers: parsed.headers,
     rows: parsed.rows,
-    options: { ...c.options, stageMap },
+    options: { ...c.options, stageMap, ownerMap: owners.ownerMap },
     stages: c.stages,
     existing: c.existing,
     today: ctx.today,
+    memberIds: c.members.map((m) => m.id),
   });
-  return { plan, values, stageMap };
+  return { plan, values, stageMap, ownerValues: owners.values, ownerMap: owners.ownerMap };
 }
 
 /** Step 2: the dry run. Nothing is written. */
@@ -115,11 +154,12 @@ export async function previewImport(ctx: Ctx, file: unknown, rawOptions: unknown
   canImport(ctx);
   const parsed = await parseCsv(file);
   const c = await loadContext(ctx, rawOptions);
-  const { plan, values, stageMap } = buildPlan(ctx, parsed, c);
+  const { plan, values, stageMap, ownerValues, ownerMap } = buildPlan(ctx, parsed, c);
   const stageLabel = (id: string) => c.stages.find((s) => s.id === id)?.label ?? "";
   const ownerName = (id: string) => c.members.find((m) => m.id === id)?.name ?? "";
+  const followUps = plan.create.filter((r) => r.followUpOn && !c.stages.find((s) => s.id === r.stageId)?.clearsTasks).length;
   return {
-    counts: { create: plan.create.length, duplicates: plan.duplicates.length, errors: plan.errors.length },
+    counts: { create: plan.create.length, duplicates: plan.duplicates.length, errors: plan.errors.length, followUps },
     sample: plan.create.slice(0, IMPORT_PREVIEW_ROWS).map((r) => ({
       line: r.line,
       name: r.name,
@@ -128,11 +168,14 @@ export async function previewImport(ctx: Ctx, file: unknown, rawOptions: unknown
       email: r.email,
       stage: stageLabel(r.stageId),
       owner: ownerName(r.ownerId),
+      tier: r.tier,
       createdOn: r.createdOn,
+      followUpOn: r.followUpOn,
     })),
     duplicates: plan.duplicates.slice(0, IMPORT_PREVIEW_ROWS),
     errors: plan.errors.slice(0, IMPORT_PREVIEW_ROWS),
     stageValues: values.map((v) => ({ value: v, stageId: stageMap[v.toLowerCase()] ?? "" })),
+    ownerValues: ownerValues.map((v) => ({ value: v, memberId: ownerMap[v.toLowerCase()] ?? "" })),
   };
 }
 
@@ -157,11 +200,12 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
       const id = uuidv7();
       const stage = c.stages.find((s) => s.id === r.stageId)!;
       const fx = importStartEffects({
-        contact: { id, ownerId: r.ownerId, stageId: stage.id, cadenceActive: false, cadenceDone: [], cadenceStartedOn: null, checkinFrequencyDays: null },
+        contact: { id, ownerId: r.ownerId, stageId: stage.id, cadenceActive: false, cadenceDone: [], cadenceStartedOn: null, checkinFrequencyDays: r.checkinDays },
         stage,
         steps: c.steps,
         createdOn: r.createdOn,
         today: ctx.today,
+        followUpOn: r.followUpOn,
       });
       contactRows.push({
         id,
@@ -179,13 +223,15 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
         tier: r.tier,
         siteUrl: r.siteUrl,
         launchDate: r.launchDate,
+        checkinFrequencyDays: r.checkinDays,
         stageId: stage.id,
         ownerId: r.ownerId,
         createdBy: ctx.userId,
         // Day-level created date from the sheet. Noon UTC keeps it on the same day in US time zones.
         createdAt: new Date(`${r.createdOn}T12:00:00Z`),
         stageChangedAt: now,
-        lastActivityAt: now,
+        // Last contacted from the sheet when there is one. Noon UTC for the same reason as createdAt.
+        lastActivityAt: r.lastContactedOn ? new Date(`${r.lastContactedOn}T12:00:00Z`) : now,
         cadenceActive: fx.contactPatch.cadenceActive ?? false,
         cadenceDone: fx.contactPatch.cadenceDone ?? [],
         cadenceStartedOn: fx.contactPatch.cadenceStartedOn ?? null,

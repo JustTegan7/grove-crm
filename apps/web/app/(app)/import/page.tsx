@@ -19,7 +19,7 @@ export default async function ImportPage() {
   return (
     <div>
       <h1 className="text-3xl font-bold">Import from CSV</h1>
-      <p className="mt-1 text-muted">Bring in your Google Sheets tracker. In Sheets use File, Download, Comma separated values (.csv).</p>
+      <p className="mt-1 text-muted">Bring in a spreadsheet of businesses in three steps: upload, match columns, review. Nothing is saved until you press Import.</p>
       <ImportWizard
         meId={ctx.userId}
         stages={stages.map((s) => ({ id: s.id, label: s.label, isDefaultNew: s.isDefaultNew }))}

@@ -6,26 +6,37 @@ import { z } from "zod";
 import { decideTask, onCreate } from "./cadence";
 import { diffDays, type Ymd } from "./dates";
 import { contactFields } from "./schemas";
-import { TIERS, type CadenceStepDef, type ContactState, type Effects, type StageDef, type Tier } from "./types";
+import { TIERS, type CadenceStepDef, type ContactState, type Effects, type NewTask, type StageDef, type Tier } from "./types";
 
+export const IMPORT_FIELD_GROUPS = ["Business", "Contact person", "Pipeline", "Client", "Other"] as const;
+export type ImportFieldGroup = (typeof IMPORT_FIELD_GROUPS)[number];
+
+/**
+ * Every Grove field a CSV column can fill, grouped the way the import screen shows them.
+ * `multi` fields can take more than one column; all others take one column each.
+ */
 export const IMPORT_FIELDS = [
-  { key: "name", label: "Business name" },
-  { key: "niche", label: "Niche" },
-  { key: "contactName", label: "Contact name" },
-  { key: "contactRole", label: "Contact role" },
-  { key: "phone", label: "Phone" },
-  { key: "email", label: "Email" },
-  { key: "website", label: "Website" },
-  { key: "social", label: "Social" },
-  { key: "source", label: "Source" },
-  { key: "notes", label: "Notes" },
-  { key: "tier", label: "Tier" },
-  { key: "siteUrl", label: "Site URL" },
-  { key: "launchDate", label: "Launch date" },
-  { key: "createdDate", label: "Created date" },
-  { key: "stage", label: "Stage" },
-  { key: "skip", label: "Skip" },
-] as const;
+  { key: "name", label: "Business name", group: "Business", hint: "Required. One row per business." },
+  { key: "niche", label: "Niche", group: "Business", hint: "Industry or type, like Barbershop or Game shop." },
+  { key: "website", label: "Website", group: "Business", hint: "Their current site, Yelp or Google page." },
+  { key: "social", label: "Social", group: "Business", hint: "Instagram, Facebook or TikTok links." },
+  { key: "source", label: "Source", group: "Business", hint: "How you found them." },
+  { key: "notes", label: "Notes", group: "Business", hint: "Pick this for more than one column and they are combined.", multi: true },
+  { key: "contactName", label: "Contact name", group: "Contact person", hint: "The owner or manager you talk to." },
+  { key: "contactRole", label: "Contact role", group: "Contact person", hint: "Owner, Manager and so on." },
+  { key: "phone", label: "Phone", group: "Contact person", hint: "Also used to spot duplicates." },
+  { key: "email", label: "Email", group: "Contact person", hint: "Must look like an email or the row is left out." },
+  { key: "stage", label: "Stage", group: "Pipeline", hint: "Each value is matched to a Grove stage on the next step." },
+  { key: "owner", label: "Assigned to", group: "Pipeline", hint: "Teammate name or email. Matched to your team on the next step." },
+  { key: "createdDate", label: "Date added", group: "Pipeline", hint: "Follow-ups count from this day." },
+  { key: "lastContacted", label: "Last contacted", group: "Pipeline", hint: "Shown as the last activity on the business." },
+  { key: "followUp", label: "Next follow-up", group: "Pipeline", hint: "Adds a reminder on that day. Past dates land on today." },
+  { key: "tier", label: "Tier", group: "Client", hint: `One of ${TIERS.join(", ")}.` },
+  { key: "siteUrl", label: "Live site URL", group: "Client", hint: "The site you built for them." },
+  { key: "launchDate", label: "Launch date", group: "Client", hint: "When their site went live." },
+  { key: "checkinDays", label: "Check-in frequency", group: "Client", hint: "Monthly, every other month, or a number of days (7 to 365)." },
+  { key: "skip", label: "Skip this column", group: "Other", hint: "Not imported." },
+] as const satisfies readonly { key: string; label: string; group: ImportFieldGroup; hint: string; multi?: boolean }[];
 export type ImportField = (typeof IMPORT_FIELDS)[number]["key"];
 const FIELD_KEYS = IMPORT_FIELDS.map((f) => f.key) as [ImportField, ...ImportField[]];
 
@@ -44,8 +55,16 @@ export function isSensitiveHeader(header: string): boolean {
   return SENSITIVE.test(header);
 }
 
+/** Fields that can take more than one column. */
+export const MULTI_FIELDS: ReadonlySet<ImportField> = new Set(IMPORT_FIELDS.filter((f) => "multi" in f && f.multi).map((f) => f.key));
+
+// Order matters: the first match wins, so the specific patterns come before the broad ones.
 const GUESSES: [RegExp, ImportField][] = [
   [/^(business|company|biz|account)?\s*(name)$|^business$|^company$/i, "name"],
+  [/assigned|sales\s*(rep|person)|^rep$|^(lead|account)\s*owner$|handled\s*by|^salesperson$/i, "owner"],
+  [/last\s*(contact|contacted|touch|call|called|spoke|reach)|contacted\s*on|last\s*activity/i, "lastContacted"],
+  [/(next\s*)?follow[\s-]*up(\s*(date|on|day))?$|next\s*(contact|touch|call)|call\s*back(\s*date)?$/i, "followUp"],
+  [/check[\s-]*ins?\b|frequency/i, "checkinDays"],
   [/niche|industry|category|vertical|type of business/i, "niche"],
   [/(contact|owner|manager|person|point of contact|poc)\s*(name)?$/i, "contactName"],
   [/role|title|position/i, "contactRole"],
@@ -70,12 +89,12 @@ export function guessField(header: string): ImportField {
   return "skip";
 }
 
-/** Guesses for every header, each field used at most once (first match wins). */
+/** Guesses for every header. Each field is used at most once (first match wins), except multi fields like Notes. */
 export function guessMapping(headers: string[]): ImportField[] {
   const used = new Set<ImportField>();
   return headers.map((h) => {
     const g = guessField(h);
-    if (g === "skip" || used.has(g)) return "skip";
+    if (g === "skip" || (used.has(g) && !MULTI_FIELDS.has(g))) return "skip";
     used.add(g);
     return g;
   });
@@ -124,8 +143,50 @@ export function parseTier(v: string | null | undefined): Tier | null {
   return TIERS.find((t) => t.toLowerCase().replace(/[^a-z]/g, "") === k) ?? null;
 }
 
-/** Distinct non-empty values in the Stage column, in first-seen order. */
-export function distinctStageValues(rows: Record<string, string>[], header: string | null): string[] {
+/**
+ * How often to check in with a client, in days. Accepts "monthly", "every other month",
+ * "bi-monthly", "quarterly", "weekly", "every 2 weeks", "30", "45 days", "6 weeks", "2 months".
+ * Returns null when it is not clear or falls outside 7 to 365 days.
+ */
+export function parseCheckinDays(v: string | null | undefined): number | null {
+  const s = (v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!s) return null;
+  const words: [RegExp, number][] = [
+    [/^(every other month|bi-?monthly)$/, 60],
+    [/^(monthly|every month|once a month)$/, 30],
+    [/^(quarterly|every quarter)$/, 90],
+    [/^(bi-?weekly|every other week)$/, 14],
+    [/^(weekly|every week|once a week)$/, 7],
+  ];
+  for (const [re, days] of words) if (re.test(s)) return days;
+  const m = s.match(/^(?:every )?(\d{1,3}) ?(d|days?|w|wks?|weeks?|m|mos?|months?)?$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2] ?? "d";
+  const days = unit.startsWith("w") ? n * 7 : unit.startsWith("m") ? n * 30 : n;
+  return days >= 7 && days <= 365 ? days : null;
+}
+
+export interface ImportMember {
+  id: string;
+  name: string;
+  email: string | null;
+}
+
+/** Auto-match an "Assigned to" value to a teammate by email, full name, then first name. "" means use the default owner. */
+export function guessMember(value: string, members: ImportMember[]): string {
+  const k = normalizeName(value);
+  if (!k) return "";
+  const byEmail = members.find((m) => (m.email ?? "").trim().toLowerCase() === k);
+  if (byEmail) return byEmail.id;
+  const byName = members.filter((m) => normalizeName(m.name) === k);
+  if (byName.length === 1) return byName[0].id;
+  const byFirst = members.filter((m) => normalizeName(m.name).split(" ")[0] === k);
+  return byFirst.length === 1 ? byFirst[0].id : "";
+}
+
+/** Distinct non-empty values in one column (Stage, Assigned to), in first-seen order. */
+export function distinctValues(rows: Record<string, string>[], header: string | null): string[] {
   if (!header) return [];
   const seen = new Map<string, string>();
   for (const r of rows) {
@@ -134,6 +195,9 @@ export function distinctStageValues(rows: Record<string, string>[], header: stri
   }
   return [...seen.values()];
 }
+
+/** Kept for existing callers. */
+export const distinctStageValues = distinctValues;
 
 /** Auto-match a CSV stage value to a workspace stage by label or key. "" means use default. */
 export function guessStage(value: string, stages: StageDef[]): string {
@@ -151,6 +215,8 @@ export const importOptionsInput = z.object({
   defaultStageId: z.string().uuid(),
   /** CSV stage value (lowercased) to stage id, or "" for the default stage. */
   stageMap: z.record(z.string(), z.string()).default({}),
+  /** "Assigned to" value (lowercased) to member id, or "" for the default owner. */
+  ownerMap: z.record(z.string(), z.string()).default({}),
 });
 export type ImportOptions = z.infer<typeof importOptionsInput>;
 
@@ -171,7 +237,12 @@ export interface ImportRow {
   tier: Tier | null;
   siteUrl: string | null;
   launchDate: Ymd | null;
+  checkinDays: number | null;
   createdOn: Ymd;
+  /** Day they were last contacted, never after today. */
+  lastContactedOn: Ymd | null;
+  /** Day for a follow-up reminder, never before today. */
+  followUpOn: Ymd | null;
   stageId: string;
   ownerId: string;
 }
@@ -208,8 +279,10 @@ export function planImport(args: {
   stages: StageDef[];
   existing: { name: string; phone: string | null }[];
   today: Ymd;
+  /** Team member ids. When given, an ownerMap choice outside the team falls back to the default owner. */
+  memberIds?: string[];
 }): ImportPlan {
-  const { headers, rows, options, stages, existing, today } = args;
+  const { headers, rows, options, stages, existing, today, memberIds } = args;
   const col = (f: ImportField) => {
     const i = options.mapping.indexOf(f);
     return i >= 0 && headers[i] !== undefined && !isSensitiveHeader(headers[i]) ? headers[i] : null;
@@ -220,6 +293,14 @@ export function planImport(args: {
     return h ? (r[h] ?? "").trim() : "";
   };
   const validStage = new Set(stages.map((s) => s.id));
+  const validOwner = (id: string) => (memberIds ? memberIds.includes(id) : true);
+  // Every column mapped to Notes. With more than one, each value is labeled with its column name.
+  const noteHeaders = headers.filter((h, i) => options.mapping[i] === "notes" && h !== undefined && !isSensitiveHeader(h));
+  const notesOf = (r: Record<string, string>) => {
+    const parts = noteHeaders.map((h) => [h, (r[h] ?? "").trim()] as const).filter(([, v]) => v);
+    if (noteHeaders.length <= 1) return parts[0]?.[1] ?? "";
+    return parts.map(([h, v]) => `${h}: ${v}`).join("\n");
+  };
 
   const names = new Set(existing.map((e) => normalizeName(e.name)));
   const phones = new Set(existing.map((e) => normalizePhone(e.phone)).filter((p) => p.length >= 7));
@@ -239,7 +320,7 @@ export function planImport(args: {
       website: get(r, "website"),
       social: get(r, "social"),
       source: get(r, "source"),
-      notes: get(r, "notes"),
+      notes: notesOf(r),
       siteUrl: get(r, "siteUrl"),
     });
     if (!parsed.success) {
@@ -254,8 +335,29 @@ export function planImport(args: {
       plan.errors.push({ line, error: `Launch date "${launchRaw}" is not a date` });
       return;
     }
+    // Values Grove cannot read are kept in the notes instead of being lost.
+    const extraNotes: string[] = [];
     const tierRaw = get(r, "tier");
     const tier = parseTier(tierRaw);
+    if (tierRaw && !tier) extraNotes.push(`Tier from import: ${tierRaw}`);
+
+    const checkinRaw = get(r, "checkinDays");
+    const checkinDays = parseCheckinDays(checkinRaw);
+    if (checkinRaw && checkinDays === null) extraNotes.push(`Check-ins from import: ${checkinRaw}`);
+
+    const lastRaw = get(r, "lastContacted");
+    const last = parseDay(lastRaw);
+    if (lastRaw && !last) extraNotes.push(`Last contacted from import: ${lastRaw}`);
+    const lastContactedOn = last ? (last > today ? today : last) : null;
+
+    const followRaw = get(r, "followUp");
+    const follow = parseDay(followRaw);
+    if (followRaw && !follow) extraNotes.push(`Follow-up from import: ${followRaw}`);
+    const followUpOn = follow ? (follow < today ? today : follow) : null;
+
+    const ownerRaw = get(r, "owner");
+    const ownerMapped = ownerRaw ? options.ownerMap[ownerRaw.toLowerCase()] : "";
+    const ownerId = ownerMapped && validOwner(ownerMapped) ? ownerMapped : options.defaultOwnerId;
 
     const created = parseDay(get(r, "createdDate"));
     const createdOn = created && created <= today ? created : today;
@@ -288,13 +390,16 @@ export function planImport(args: {
       website: v.website,
       social: v.social,
       source: v.source,
-      notes: tierRaw && !tier ? [v.notes, `Tier from import: ${tierRaw}`].filter(Boolean).join("\n") : v.notes,
+      notes: extraNotes.length ? [v.notes, ...extraNotes].filter(Boolean).join("\n").slice(0, 10000) : v.notes,
       tier,
       siteUrl: v.siteUrl,
       launchDate,
+      checkinDays,
       createdOn,
+      lastContactedOn,
+      followUpOn,
       stageId,
-      ownerId: options.defaultOwnerId,
+      ownerId,
     });
   });
   return plan;
@@ -307,6 +412,7 @@ export function planImport(args: {
  *   one decide task due today instead of a burst of overdue follow-ups.
  * - Every other stage: the engine's normal entry behavior from today
  *   (client check-ins, resurface reminders, clearing).
+ * - A "Next follow-up" date from the sheet adds one reminder on that day, unless the stage clears tasks.
  */
 export function importStartEffects(args: {
   contact: ContactState;
@@ -314,7 +420,21 @@ export function importStartEffects(args: {
   steps: CadenceStepDef[];
   createdOn: Ymd;
   today: Ymd;
+  followUpOn?: Ymd | null;
 }): Effects {
+  const fx = baseImportEffects(args);
+  // Stages that clear tasks (Do Not Contact, Recycle Bin) never get a follow-up reminder.
+  if (args.followUpOn && !args.stage.clearsTasks) fx.createTasks.push(followUpReminder(args.followUpOn, args.contact.ownerId));
+  return fx;
+}
+
+/** The reminder made from a "Next follow-up" column. */
+export function followUpReminder(dueDate: Ymd, ownerId: string): NewTask {
+  return { kind: "manual", channel: null, title: FOLLOW_UP_TITLE, dueDate, cadenceStepId: null, ownerId };
+}
+export const FOLLOW_UP_TITLE = "Follow up (from import)";
+
+function baseImportEffects(args: { contact: ContactState; stage: StageDef; steps: CadenceStepDef[]; createdOn: Ymd; today: Ymd }): Effects {
   const { contact, stage, steps, createdOn, today } = args;
   if (stage.cadenceBehavior === "start") {
     if (diffDays(today, createdOn) >= STALE_IMPORT_DAYS) {
@@ -338,3 +458,31 @@ export function chunk<T>(list: T[], size: number): T[][] {
   return out;
 }
 
+
+// ---------- Template ----------
+
+const TEMPLATE_EXAMPLE: Partial<Record<ImportField, string>> = {
+  name: "Sample Coffee Co",
+  niche: "Coffee shop",
+  website: "samplecoffee.example",
+  social: "instagram.com/samplecoffee",
+  source: "Walk-in",
+  notes: "Open to a new site after the holidays",
+  contactName: "Alex Kim",
+  contactRole: "Owner",
+  phone: "(425) 555-0100",
+  email: "alex@samplecoffee.example",
+  stage: "New Lead",
+  createdDate: "2026-11-01",
+  checkinDays: "Monthly",
+};
+
+const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+
+/** A blank sheet with one column per Grove field and one example row. Its headers match themselves on import. */
+export function importTemplateCsv(): string {
+  const fields = IMPORT_FIELDS.filter((f) => f.key !== "skip");
+  const header = fields.map((f) => csvCell(f.label)).join(",");
+  const example = fields.map((f) => csvCell(TEMPLATE_EXAMPLE[f.key] ?? "")).join(",");
+  return `${header}\r\n${example}\r\n`;
+}
