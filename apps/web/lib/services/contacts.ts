@@ -1,7 +1,8 @@
 import "server-only";
-import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { activities, contacts, tasks } from "@grove/db";
 import {
+  addDays,
   assignOwnerInput,
   createContactInput,
   idInput,
@@ -14,6 +15,8 @@ import {
   onStageChange,
   updateContactInput,
   type CreateContactInput,
+  type LeadFilters,
+  type MissingField,
 } from "@grove/core";
 import { z } from "zod";
 import { db } from "../db";
@@ -45,21 +48,58 @@ async function ensureMember(ctx: Ctx, userId: string) {
 
 const nextDue = sql<string | null>`(select min(t.due_date)::text from tasks t where t.contact_id = "contacts"."id" and t.done_at is null and t.deleted_at is null)`;
 
-export async function listContacts(ctx: Ctx, opts: { q?: string; stageId?: string; ownerId?: string; sort?: "next" | "name" } = {}) {
-  const conds = [eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), visibleContacts(ctx)];
-  if (opts.q) {
-    const q = `%${opts.q.replace(/[%_]/g, "")}%`;
-    conds.push(or(ilike(contacts.name, q), ilike(contacts.niche, q), ilike(contacts.contactName, q), ilike(contacts.phone, q))!);
+const blank = (col: AnyColumn) => sql`coalesce(trim(${col}), '') = ''`;
+
+const missingCond: Record<MissingField, SQL> = {
+  address: blank(contacts.address),
+  phone: blank(contacts.phone),
+  email: blank(contacts.email),
+  contactName: blank(contacts.contactName),
+  website: sql`(${blank(contacts.website)} and ${blank(contacts.siteUrl)})`,
+  social: blank(contacts.social),
+  reach: sql`(${blank(contacts.phone)} and ${blank(contacts.email)} and ${blank(contacts.social)})`,
+};
+
+const pinNotFound = sql`(${contacts.address} is not null and ${contacts.geocodedAddress} = ${contacts.address} and ${contacts.lat} is null)`;
+
+/** Visible, not deleted rows in this workspace. */
+function baseConds(ctx: Ctx) {
+  return [eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), visibleContacts(ctx)];
+}
+
+export async function listContacts(ctx: Ctx, f: Partial<LeadFilters> = {}) {
+  const conds = baseConds(ctx);
+  if (f.q) {
+    const q = `%${f.q.replace(/[%_]/g, "")}%`;
+    conds.push(or(ilike(contacts.name, q), ilike(contacts.niche, q), ilike(contacts.contactName, q), ilike(contacts.phone, q), ilike(contacts.email, q), ilike(contacts.address, q))!);
   }
-  if (opts.stageId) conds.push(eq(contacts.stageId, opts.stageId));
-  if (opts.ownerId) conds.push(eq(contacts.ownerId, opts.ownerId));
+  if (f.stageId) conds.push(eq(contacts.stageId, f.stageId));
+  if (f.ownerId) conds.push(eq(contacts.ownerId, f.ownerId));
+  if (f.tier) conds.push(eq(contacts.tier, f.tier));
+  if (f.missing?.length) {
+    const parts = f.missing.map((m) => missingCond[m]);
+    conds.push(f.match === "any" ? or(...parts)! : and(...parts)!);
+  }
+  if (f.pinNotFound) conds.push(pinNotFound);
+  if (f.followUp === "none") conds.push(sql`${nextDue} is null`);
+  if (f.followUp === "overdue") conds.push(sql`${nextDue} < ${ctx.today}`);
+  if (f.followUp === "today") conds.push(sql`${nextDue} = ${ctx.today}`);
+  if (f.followUp === "week") conds.push(sql`${nextDue} between ${ctx.today} and ${addDays(ctx.today, 6)}`);
+  const order =
+    f.sort === "name" ? asc(contacts.name) : f.sort === "recent" ? sql`${contacts.createdAt} desc` : sql`${nextDue} asc nulls last`;
   return db()
     .select({
       id: contacts.id,
       name: contacts.name,
       niche: contacts.niche,
       contactName: contacts.contactName,
+      contactRole: contacts.contactRole,
       phone: contacts.phone,
+      email: contacts.email,
+      address: contacts.address,
+      website: contacts.website,
+      siteUrl: contacts.siteUrl,
+      social: contacts.social,
       stageId: contacts.stageId,
       ownerId: contacts.ownerId,
       tier: contacts.tier,
@@ -67,8 +107,30 @@ export async function listContacts(ctx: Ctx, opts: { q?: string; stageId?: strin
     })
     .from(contacts)
     .where(and(...conds))
-    .orderBy(opts.sort === "name" ? asc(contacts.name) : sql`${nextDue} asc nulls last`, asc(contacts.name))
+    .orderBy(order, asc(contacts.name))
     .limit(500);
+}
+
+/** How many visible businesses have each gap, for the filter chip counts. */
+export async function countGaps(ctx: Ctx) {
+  const n = (cond: SQL) => sql<number>`count(*) filter (where ${cond})::int`;
+  const [row] = await db()
+    .select({
+      total: sql<number>`count(*)::int`,
+      address: n(missingCond.address),
+      phone: n(missingCond.phone),
+      email: n(missingCond.email),
+      contactName: n(missingCond.contactName),
+      website: n(missingCond.website),
+      social: n(missingCond.social),
+      reach: n(missingCond.reach),
+      pinNotFound: n(pinNotFound),
+      overdue: n(sql`${nextDue} < ${ctx.today}`),
+      none: n(sql`${nextDue} is null`),
+    })
+    .from(contacts)
+    .where(and(...baseConds(ctx)));
+  return row;
 }
 
 export async function getContact(ctx: Ctx, id: string) {

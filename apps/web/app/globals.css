@@ -103,6 +103,15 @@ h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0
   .input:focus { outline: 2px solid color-mix(in oklab, var(--primary), transparent 50%); outline-offset: 0; }
   .label { display: block; font-size: .75rem; font-weight: 600; color: var(--muted); margin-bottom: .3rem; }
   .pill { display: inline-flex; align-items: center; gap: .3rem; border-radius: 999px; padding: .1rem .55rem; font-size: .72rem; font-weight: 600; }
+  .chip {
+    display: inline-flex; align-items: center; gap: .35rem; border-radius: 999px; padding: .3rem .7rem; font-size: .8rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--surface); color: var(--fg); transition: background-color .15s, border-color .15s; white-space: nowrap;
+  }
+  .chip:hover { background: var(--surface-2); }
+  .chip:active { transform: scale(.97); }
+  .chip[aria-pressed="true"] { background: color-mix(in oklab, var(--primary), transparent 85%); border-color: var(--primary); }
+  .chip .count { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .gap-pill { color: var(--overdue); background: color-mix(in oklab, var(--overdue), transparent 90%); }
   .mark { background: linear-gradient(transparent 55%, var(--mark) 55%, var(--mark) 92%, transparent 92%); padding: 0 .1em; }
 }
 
