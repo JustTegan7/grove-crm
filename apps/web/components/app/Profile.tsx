@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { TIERS, extractLinks, webHref } from "@grove/core";
+import { TIERS, extractLinks, mapSearchHref, webHref } from "@grove/core";
 import {
   assignOwnerAction,
   deleteContactAction,
@@ -28,6 +28,7 @@ export type ProfileContact = {
   email: string | null;
   website: string | null;
   social: string | null;
+  address: string | null;
   notes: string | null;
   tier: string | null;
   siteUrl: string | null;
@@ -117,6 +118,12 @@ export function ProfileForm({ contact, isClient }: { contact: ProfileContact; is
           <div>
             <Field name="website" label="Website, Yelp or Facebook" value={contact.website} />
             {webHref(contact.website) && <a href={webHref(contact.website)!} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-sm font-semibold underline">Open site</a>}
+          </div>
+          <div className="sm:col-span-2">
+            <Field name="address" label="Address" value={contact.address} placeholder="1234 Main St, Everett, WA 98201" />
+            {contact.address && (
+              <a href={mapSearchHref(contact.address)} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block text-sm font-semibold underline">Open in Maps</a>
+            )}
           </div>
         </div>
       </fieldset>

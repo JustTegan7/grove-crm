@@ -20,6 +20,7 @@ export const IMPORT_FIELDS = [
   { key: "niche", label: "Niche", group: "Business", hint: "Industry or type, like Barbershop or Game shop." },
   { key: "website", label: "Website", group: "Business", hint: "Their current site, Yelp or Google page." },
   { key: "social", label: "Social", group: "Business", hint: "Instagram, Facebook or TikTok links." },
+  { key: "address", label: "Address", group: "Business", hint: "Puts them on the map. Pick it for Street, City, State and Zip columns and they are joined.", multi: true },
   { key: "source", label: "Source", group: "Business", hint: "How you found them." },
   { key: "notes", label: "Notes", group: "Business", hint: "Pick this for more than one column and they are combined.", multi: true },
   { key: "contactName", label: "Contact name", group: "Contact person", hint: "The owner or manager you talk to. Pick it for First and Last name columns and they are joined.", multi: true },
@@ -73,6 +74,7 @@ const GUESSES: [RegExp, ImportField][] = [
   [/^(live\s*)?site\s*url$|live\s*(site|url)/i, "siteUrl"],
   [/website|web site|^url$|^site$|yelp/i, "website"],
   [/social|instagram|facebook|tiktok|linkedin|^ig$/i, "social"],
+  [/address|street|^city$|^town$|^state$|^st$|^zip(\s*code)?$|^postal(\s*code)?$|^location$/i, "address"],
   [/source|how (we|did we) (found|find)|found (them|via)|lead source|referr/i, "source"],
   [/note|comment|details/i, "notes"],
   [/tier|plan|package|subscription/i, "tier"],
@@ -234,6 +236,7 @@ export interface ImportRow {
   email: string | null;
   website: string | null;
   social: string | null;
+  address: string | null;
   source: string | null;
   notes: string | null;
   tier: Tier | null;
@@ -264,6 +267,7 @@ const rowSchema = z.object({
   email: contactFields.email,
   website: contactFields.website,
   social: contactFields.social,
+  address: contactFields.address,
   source: contactFields.source,
   notes: contactFields.notes,
   siteUrl: contactFields.siteUrl,
@@ -301,6 +305,10 @@ export function planImport(args: {
   const contactNameHeaders = headers.filter((h, i) => options.mapping[i] === "contactName" && h !== undefined && !isSensitiveHeader(h));
   const contactNameOf = (r: Record<string, string>) =>
     contactNameHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(" ");
+  // Every column mapped to Address (Street, City, State, Zip), joined with commas in file order.
+  const addressHeaders = headers.filter((h, i) => options.mapping[i] === "address" && h !== undefined && !isSensitiveHeader(h));
+  const addressOf = (r: Record<string, string>) =>
+    addressHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(", ");
   const noteHeaders = headers.filter((h, i) => options.mapping[i] === "notes" && h !== undefined && !isSensitiveHeader(h));
   const notesOf = (r: Record<string, string>) => {
     const parts = noteHeaders.map((h) => [h, (r[h] ?? "").trim()] as const).filter(([, v]) => v);
@@ -325,6 +333,7 @@ export function planImport(args: {
       email: get(r, "email"),
       website: get(r, "website"),
       social: get(r, "social"),
+      address: addressOf(r),
       source: get(r, "source"),
       notes: notesOf(r),
       siteUrl: get(r, "siteUrl"),
@@ -395,6 +404,7 @@ export function planImport(args: {
       email: v.email,
       website: v.website,
       social: v.social,
+      address: v.address,
       source: v.source,
       notes: extraNotes.length ? [v.notes, ...extraNotes].filter(Boolean).join("\n").slice(0, 10000) : v.notes,
       tier,
@@ -472,6 +482,7 @@ const TEMPLATE_EXAMPLE: Partial<Record<ImportField, string>> = {
   niche: "Coffee shop",
   website: "samplecoffee.example",
   social: "instagram.com/samplecoffee",
+  address: "1234 Main St, Everett, WA 98201",
   source: "Walk-in",
   notes: "Open to a new site after the holidays",
   contactName: "Alex Kim",

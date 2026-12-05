@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   date,
+  doublePrecision,
   index,
   integer,
   pgEnum,
@@ -163,6 +164,13 @@ export const contacts = pgTable(
     email: text("email"),
     website: text("website"),
     social: text("social"),
+    /** One line street address. Used for the map. */
+    address: text("address"),
+    /** Map coordinates for `address`. Valid only while geocodedAddress equals address. */
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    /** The address the last geocode attempt used. Equal to address with no lat means it was not found. */
+    geocodedAddress: text("geocoded_address"),
     notes: text("notes"),
     tier: tier("tier"),
     siteUrl: text("site_url"),
