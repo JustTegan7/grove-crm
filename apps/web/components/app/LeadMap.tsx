@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CircleMarker, LayerGroup, Map as LMap } from "leaflet";
+import { createEngine, type MapEngine } from "./mapEngines";
 import { Alert, Anchor, Badge, Button, Chip, CloseButton, Group, Loader, Paper, ScrollArea, SegmentedControl, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { directionsHref, distanceMiles, formatMiles, mapSearchHref, type LatLng } from "@grove/core";
 import { logActivityAction, moveStageAction } from "../../app/(app)/actions";
@@ -48,10 +48,8 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
   const router = useRouter();
   const { act, pending: acting } = useAct();
   const boxRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<LMap | null>(null);
-  const pinsRef = useRef<LayerGroup | null>(null);
-  const meRef = useRef<LayerGroup | null>(null);
-  const LRef = useRef<typeof import("leaflet") | null>(null);
+  const mapRef = useRef<MapEngine | null>(null);
+  const [svMissing, setSvMissing] = useState(false);
   const fitted = useRef(false);
   const [ready, setReady] = useState(false);
 
@@ -99,35 +97,22 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
   // Start the map once, in the browser only.
   useEffect(() => {
     let cancelled = false;
+    let engine: MapEngine | null = null;
     (async () => {
-      const L = (await import("leaflet")).default;
-      if (cancelled || !boxRef.current || mapRef.current) return;
-      LRef.current = L;
-      const map = L.map(boxRef.current, { zoomControl: true, preferCanvas: true }).setView([39.5, -98.35], 4);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      }).addTo(map);
+      if (!boxRef.current || mapRef.current) return;
       const saved = savedView();
-      if (saved) {
-        map.setView([saved.lat, saved.lng], saved.zoom);
-        fitted.current = true;
-      }
-      const track = () => {
-        const b = map.getBounds();
-        setBox({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
-        const c = map.getCenter();
+      if (saved) fitted.current = true;
+      engine = await createEngine(boxRef.current, saved ? { center: saved, zoom: saved.zoom } : { center: { lat: 39.5, lng: -98.35 }, zoom: 4 });
+      if (cancelled) return engine.destroy();
+      engine.onMove((b, c, zoom) => {
+        setBox(b);
         try {
-          localStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() }));
+          localStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom }));
         } catch {
           // Storage can be off (private mode). The map still works.
         }
-      };
-      map.on("moveend", track);
-      track();
-      pinsRef.current = L.layerGroup().addTo(map);
-      meRef.current = L.layerGroup().addTo(map);
-      mapRef.current = map;
+      });
+      mapRef.current = engine;
       setReady(true);
       // Ask for your location as soon as the map opens.
       locate();
@@ -135,7 +120,7 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
     return () => {
       cancelled = true;
       if (watchRef.current != null) navigator.geolocation?.clearWatch(watchRef.current);
-      mapRef.current?.remove();
+      mapRef.current?.destroy();
       mapRef.current = null;
     };
     // Runs once. locate only uses refs and setters on the first call.
@@ -144,33 +129,19 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
 
   // Draw the pins whenever the filters, data or selection change.
   useEffect(() => {
-    const L = LRef.current;
     const map = mapRef.current;
-    const layer = pinsRef.current;
-    if (!ready || !L || !map || !layer) return;
-    layer.clearLayers();
-    const markers: CircleMarker[] = [];
-    for (const p of visible) {
-      const on = p.id === selectedId;
-      const m = L.circleMarker([p.lat, p.lng], {
-        radius: on ? 13 : 9,
-        color: "#ffffff",
-        weight: on ? 4 : 2,
-        fillColor: stageOf.get(p.stageId)?.color ?? "#888888",
-        fillOpacity: 1,
-        bubblingMouseEvents: false,
-      });
-      m.bindTooltip(p.name, { direction: "top", offset: [0, -8] });
-      m.on("click", () => {
-        setSelectedId(p.id);
+    if (!ready || !map) return;
+    map.setPins(
+      visible.map((p) => ({ id: p.id, name: p.name, lat: p.lat, lng: p.lng, color: stageOf.get(p.stageId)?.color ?? "#888888", on: p.id === selectedId })),
+      (id) => {
+        setSelectedId(id);
         setMoving(false);
-      });
-      m.addTo(layer);
-      markers.push(m);
-    }
-    if (!fitted.current && markers.length) {
+        setSvMissing(false);
+      },
+    );
+    if (!fitted.current && visible.length) {
       fitted.current = true;
-      map.fitBounds(L.featureGroup(markers).getBounds(), { padding: [40, 40], maxZoom: 15 });
+      map.fit(visible);
     }
   }, [ready, visible, selectedId, stageOf]);
 
@@ -178,24 +149,13 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map || !moving || !selectedId) return;
-    const el = map.getContainer();
-    el.style.cursor = "crosshair";
-    const onTap = (e: { latlng: { lat: number; lng: number } }) => placePin(selectedId, e.latlng);
-    map.on("click", onTap);
-    return () => {
-      map.off("click", onTap);
-      el.style.cursor = "";
-    };
+    return map.onTap((at) => placePin(selectedId, at));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, moving, selectedId]);
 
   // Your location as a blue dot.
   useEffect(() => {
-    const L = LRef.current;
-    const layer = meRef.current;
-    if (!ready || !L || !layer) return;
-    layer.clearLayers();
-    if (me) L.circleMarker([me.lat, me.lng], { radius: 8, color: "#ffffff", weight: 3, fillColor: "#2F80ED", fillOpacity: 1 }).bindTooltip("You").addTo(layer);
+    if (ready) mapRef.current?.setMe(me);
   }, [ready, me]);
 
   // Place businesses whose address has not been looked up yet, a few at a time.
@@ -228,7 +188,8 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
 
   function focus(p: Point) {
     setSelectedId(p.id);
-    mapRef.current?.flyTo([p.lat, p.lng], Math.max(mapRef.current.getZoom(), 16), { duration: 0.6 });
+    setSvMissing(false);
+    mapRef.current?.flyTo(p, 16);
   }
 
   /** Starts following your location. The first fix centers the map on you. */
@@ -237,7 +198,7 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
     if (!("geolocation" in navigator)) return setLocError("This browser cannot share your location.");
     if (watchRef.current != null) {
       // Already following: just center on the last known spot.
-      if (me) mapRef.current?.flyTo([me.lat, me.lng], Math.max(mapRef.current.getZoom(), 15), { duration: 0.6 });
+      if (me) mapRef.current?.flyTo(me, 15);
       return;
     }
     setLocating(true);
@@ -250,7 +211,7 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
         if (firstFix.current) {
           firstFix.current = false;
           fitted.current = true;
-          mapRef.current?.flyTo([here.lat, here.lng], 15, { duration: 0.6 });
+          mapRef.current?.flyTo(here, 15);
         }
       },
       (err) => {
@@ -366,8 +327,18 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
                 {selected.phone && (
                   <Button component="a" href={`tel:${selected.phone}`} size="xs" variant="light" leftSection={<IconPhone />}>Call</Button>
                 )}
+                {mapRef.current?.streetView && (
+                  <Button
+                    size="xs"
+                    variant="light"
+                    onClick={async () => setSvMissing(!(await mapRef.current?.streetView?.(selected)))}
+                  >
+                    Street View
+                  </Button>
+                )}
                 <Button size="xs" variant="light" onClick={() => logVisit(selected)} loading={acting}>Log visit</Button>
               </Group>
+              {svMissing && <Text size="xs" c="dimmed" mt={4}>No Street View photos near this address.</Text>}
               {moving ? (
                 <Alert mt="sm" variant="light" p="xs">
                   <Text size="sm">Tap the map where {selected.name} really is.</Text>
