@@ -85,6 +85,13 @@
       "when": 1796457618800,
       "tag": "0011_email_footer",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796498793765,
+      "tag": "0012_reply_detection",
+      "breakpoints": true
     }
   ]
 }

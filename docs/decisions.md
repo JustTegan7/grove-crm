@@ -222,3 +222,11 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **One footer per workspace** (`workspaces.email_footer`), edited by owners and managers on the Email sending page with a live preview. Merge fields work in it. Added under the body of every email follow-up: automatic sends, the prefilled email on Today and Tasks, and the phone app's templates. Calls and texts get no footer.
 - **Required before automatic email can be switched on**, since cold email needs an opt-out and a mailing address (CAN-SPAM). The starting text has an address placeholder that must be replaced before it saves.
 - Grove does not read replies, so a STOP reply is handled by moving the business to Do Not Contact by hand.
+
+## Reply detection (Dec 2026)
+- **Scope added: `gmail.readonly`.** Fine without Google review because the consent screen is Internal (evergreendigitalco.com only). Selling Grove to other companies needs Google's restricted scope review or a per-connection service (Nylas type) instead. Existing connections show Reconnect until they grant it (`google_connections.can_read`).
+- **What is read:** only Gmail searches for `from:` the email addresses of businesses in the person's workspaces, excluding sent and drafts. Matching emails are saved in `inbound_emails` (quoted history stripped, 20,000 character cap) and logged as a reply on the business. Nothing in the inbox is changed.
+- **Effect:** if the business is in an active cadence, it runs the same `onReplied` as They replied (stops follow-ups, moves to the reply stage). Otherwise the email is just logged. Clients emailing in never get moved.
+- **When:** the daily cron checks every inbox before sending automatic emails, so nobody who just replied gets the next step. Opening Today also checks that person's inbox in the background (`after()`), at most every 10 minutes, claimed with `replies_checked_at` so overlapping loads do not double run. A Check for replies now button is on Email sending. Each check overlaps the last by an hour and first looks back 3 days; Gmail ids are unique per inbox so nothing is saved twice.
+- **Where it shows:** a New replies card on Today (unseen, own businesses unless viewing Everyone) and Emails from them on the business page, which marks them seen.
+- Free: Gmail API and Google Cloud cost nothing at this volume.

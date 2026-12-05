@@ -2,7 +2,7 @@
 
 import { Switch } from "@mantine/core";
 import { useState } from "react";
-import { disconnectGoogleAction, saveEmailFooterAction, setContactAutoEmailAction, setWorkspaceAutoEmailAction } from "../../app/(app)/actions";
+import { checkRepliesNowAction, disconnectGoogleAction, saveEmailFooterAction, setContactAutoEmailAction, setWorkspaceAutoEmailAction } from "../../app/(app)/actions";
 import { useAct } from "./useAct";
 
 export function AutoEmailSwitch({ on }: { on: boolean }) {
@@ -78,5 +78,14 @@ export function FooterEditor({ draft, saved, preview }: { draft: string; saved: 
       {!saved && <p className="text-sm text-[var(--overdue)]">Save a footer before turning on automatic email.</p>}
       <button className="btn btn-primary btn-sm" disabled={pending}>{pending ? "Saving" : "Save footer"}</button>
     </form>
+  );
+}
+
+export function CheckRepliesButton() {
+  const { act, pending } = useAct();
+  return (
+    <button type="button" className="btn btn-soft btn-sm" disabled={pending} onClick={() => act(() => checkRepliesNowAction())}>
+      {pending ? "Checking" : "Check for replies now"}
+    </button>
   );
 }

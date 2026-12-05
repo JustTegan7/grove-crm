@@ -7,6 +7,7 @@ import { loadMembers, loadStages, loadSteps } from "../../../../lib/services/wor
 import { ProfileActions, ProfileForm, LogBox } from "../../../../components/app/Profile";
 import { ContactAutoEmailSwitch } from "../../../../components/app/AutoEmail";
 import { workspaceAutoEmail } from "../../../../lib/services/autoEmail";
+import { listRepliesFor } from "../../../../lib/services/replies";
 import { TaskRow } from "../../../../components/app/TaskRow";
 import { ChannelIcon } from "../../../../components/app/Icons";
 import { FilesBox } from "../../../../components/app/FilesBox";
@@ -29,7 +30,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
     throw e;
   }
   const { contact: c, openTasks, history } = data;
-  const [stages, steps, members, files, autoOn] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id), workspaceAutoEmail(ctx)]);
+  const [stages, steps, members, files, autoOn, replies] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id), workspaceAutoEmail(ctx), listRepliesFor(ctx, c.id)]);
   const stage = stages.find((s) => s.id === c.stageId);
   const nextStepId = openTasks.find((t) => t.kind === "followup")?.cadenceStepId;
   const owner = members.find((m) => m.id === c.ownerId);
@@ -70,6 +71,27 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
         </div>
 
         <div className="order-1 space-y-6 lg:order-2">
+          {replies.length > 0 && (
+            <section id="replies" className="card p-5" aria-labelledby="h-replies">
+              <h2 id="h-replies" className="mb-3 font-bold">Emails from them</h2>
+              <ul className="space-y-3">
+                {replies.map((r, i) => (
+                  <li key={r.id}>
+                    <details open={i === 0 || !r.seenAt} className="rounded-[var(--radius-sm)] border border-line p-3">
+                      <summary className="cursor-pointer text-sm">
+                        <span className="font-semibold">{r.subject ?? "No subject"}</span>
+                        {!r.seenAt && <span className="pill ml-2 bg-surface-2 text-xs">New</span>}
+                        <span className="block text-xs text-muted">
+                          {r.fromEmail} · {r.receivedAt.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: ctx.workspace.timezone })}
+                        </span>
+                      </summary>
+                      <p className="mt-2 whitespace-pre-line break-words text-sm">{r.body || "(No text)"}</p>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section className="card p-5" aria-labelledby="h-next">
             <h2 id="h-next" className="mb-3 font-bold">Next up</h2>
             {openTasks.length ? (

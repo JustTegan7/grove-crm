@@ -360,5 +360,31 @@ export const googleConnections = pgTable("google_connections", {
   refreshToken: text("refresh_token").notNull(),
   /** Last send error, shown to the person so they can reconnect. Cleared on success. */
   lastError: text("last_error"),
+  /** True when the person allowed Grove to read mail, for spotting lead replies. */
+  canRead: boolean("can_read").notNull().default(false),
+  /** Up to when this inbox has been checked for replies. */
+  repliesCheckedAt: timestamp("replies_checked_at", { withTimezone: true }),
   ...stamps,
 });
+
+// Emails a lead sent to a teammate's connected Gmail, found by the reply check.
+export const inboundEmails = pgTable(
+  "inbound_emails",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    /** Whose inbox it arrived in. */
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    gmailId: text("gmail_id").notNull(),
+    threadId: text("thread_id"),
+    fromEmail: text("from_email").notNull(),
+    subject: text("subject"),
+    /** The new part of the reply, quoted history removed. Capped at 20,000 characters. */
+    body: text("body").notNull().default(""),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }),
+    ...stamps,
+  },
+  (t) => [uniqueIndex("inbound_emails_user_gmail").on(t.userId, t.gmailId), index("inbound_emails_contact").on(t.contactId, t.receivedAt)],
+);

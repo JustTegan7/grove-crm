@@ -21,7 +21,7 @@ export default function PrivacyPage() {
           <li>Files and photos you attach to a business. They are stored privately and only people in your workspace can open them.</li>
           <li>If you turn on daily reminders in the phone app, a push notification token for your device and your time zone, so the reminder arrives at the right hour.</li>
           <li>If you join the waitlist, your email, only to tell you when Grove is ready.</li>
-          <li>If you connect a Google account to send follow-up emails: that account&apos;s email address and an encrypted access token. Grove asks only for permission to send email. It cannot read, search or delete your mail, and it sends only the follow-up emails your team has set up. You can disconnect at any time on the Email sending page or in your Google account settings.</li>
+          <li>If you connect a Google account to send follow-up emails: that account&apos;s email address and an encrypted access token. Grove sends only the follow-up emails your team has set up. To spot replies, it searches the connected inbox only for emails from the addresses of businesses saved in your workspace, and stores those emails on the matching business. It never reads other mail, and never deletes or changes anything in your inbox. You can disconnect at any time on the Email sending page or in your Google account settings.</li>
           <li>Billing, when it applies: payments are handled by Stripe. Grove never sees or stores your card number.</li>
         </ul>
 

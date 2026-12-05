@@ -16,7 +16,7 @@ export async function getEmailSettings(ctx: Ctx) {
   const [ws] = await db().select({ autoEmail: workspaces.autoEmail, footer: workspaces.emailFooter }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
   const members = await loadMembers(ctx.workspace.id);
   const conns = await db()
-    .select({ userId: googleConnections.userId, email: googleConnections.email, lastError: googleConnections.lastError })
+    .select({ userId: googleConnections.userId, email: googleConnections.email, lastError: googleConnections.lastError, canRead: googleConnections.canRead })
     .from(googleConnections)
     .where(inArray(googleConnections.userId, members.map((m) => m.id)));
   const mine = conns.find((c) => c.userId === ctx.userId) ?? null;
@@ -53,12 +53,12 @@ export async function setContactAutoEmail(ctx: Ctx, raw: unknown) {
   return { message: on ? "Automatic emails on for this business." : "Automatic emails off for this business. Its email steps stay as tasks." };
 }
 
-export async function saveGoogleConnection(userId: string, email: string, refreshToken: string) {
+export async function saveGoogleConnection(userId: string, email: string, refreshToken: string, canRead: boolean) {
   const sealed = encryptSecret(refreshToken);
   await db()
     .insert(googleConnections)
-    .values({ userId, email, refreshToken: sealed })
-    .onConflictDoUpdate({ target: googleConnections.userId, set: { email, refreshToken: sealed, lastError: null, updatedAt: new Date() } });
+    .values({ userId, email, refreshToken: sealed, canRead })
+    .onConflictDoUpdate({ target: googleConnections.userId, set: { email, refreshToken: sealed, canRead, lastError: null, updatedAt: new Date() } });
 }
 
 export async function disconnectGoogle(ctx: Ctx) {
