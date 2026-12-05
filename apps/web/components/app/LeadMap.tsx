@@ -50,6 +50,8 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
   const boxRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapEngine | null>(null);
   const [svMissing, setSvMissing] = useState(false);
+  // Bumps when the map switches engines, so pins and the location dot are redrawn.
+  const [engineGen, setEngineGen] = useState(0);
   const fitted = useRef(false);
   const [ready, setReady] = useState(false);
 
@@ -102,16 +104,24 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
       if (!boxRef.current || mapRef.current) return;
       const saved = savedView();
       if (saved) fitted.current = true;
-      engine = await createEngine(boxRef.current, saved ? { center: saved, zoom: saved.zoom } : { center: { lat: 39.5, lng: -98.35 }, zoom: 4 });
-      if (cancelled) return engine.destroy();
-      engine.onMove((b, c, zoom) => {
+      const onMove = (b: Box, c: LatLng, zoom: number) => {
         setBox(b);
         try {
           localStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom }));
         } catch {
           // Storage can be off (private mode). The map still works.
         }
+      };
+      engine = await createEngine(boxRef.current, saved ? { center: saved, zoom: saved.zoom } : { center: { lat: 39.5, lng: -98.35 }, zoom: 4 }, (next) => {
+        // Google refused the key: carry on with the basic map in the same spot.
+        if (cancelled) return next.destroy();
+        engine = next;
+        next.onMove(onMove);
+        mapRef.current = next;
+        setEngineGen((g) => g + 1);
       });
+      if (cancelled) return engine.destroy();
+      engine.onMove(onMove);
       mapRef.current = engine;
       setReady(true);
       // Ask for your location as soon as the map opens.
@@ -143,7 +153,7 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
       fitted.current = true;
       map.fit(visible);
     }
-  }, [ready, visible, selectedId, stageOf]);
+  }, [ready, visible, selectedId, stageOf, engineGen]);
 
   // Move pin mode: the next tap on the map is the new spot.
   useEffect(() => {
@@ -156,7 +166,7 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
   // Your location as a blue dot.
   useEffect(() => {
     if (ready) mapRef.current?.setMe(me);
-  }, [ready, me]);
+  }, [ready, me, engineGen]);
 
   // Place businesses whose address has not been looked up yet, a few at a time.
   useEffect(() => {
