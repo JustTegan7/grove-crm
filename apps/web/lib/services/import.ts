@@ -164,6 +164,7 @@ export async function previewImport(ctx: Ctx, file: unknown, rawOptions: unknown
       line: r.line,
       name: r.name,
       contactName: r.contactName,
+      contactRole: r.contactRole,
       phone: r.phone,
       email: r.email,
       stage: stageLabel(r.stageId),

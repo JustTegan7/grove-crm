@@ -22,7 +22,7 @@ export const IMPORT_FIELDS = [
   { key: "social", label: "Social", group: "Business", hint: "Instagram, Facebook or TikTok links." },
   { key: "source", label: "Source", group: "Business", hint: "How you found them." },
   { key: "notes", label: "Notes", group: "Business", hint: "Pick this for more than one column and they are combined.", multi: true },
-  { key: "contactName", label: "Contact name", group: "Contact person", hint: "The owner or manager you talk to." },
+  { key: "contactName", label: "Contact name", group: "Contact person", hint: "The owner or manager you talk to. Pick it for First and Last name columns and they are joined.", multi: true },
   { key: "contactRole", label: "Contact role", group: "Contact person", hint: "Owner, Manager and so on." },
   { key: "phone", label: "Phone", group: "Contact person", hint: "Also used to spot duplicates." },
   { key: "email", label: "Email", group: "Contact person", hint: "Must look like an email or the row is left out." },
@@ -66,8 +66,8 @@ const GUESSES: [RegExp, ImportField][] = [
   [/(next\s*)?follow[\s-]*up(\s*(date|on|day))?$|next\s*(contact|touch|call)|call\s*back(\s*date)?$/i, "followUp"],
   [/check[\s-]*ins?\b|frequency/i, "checkinDays"],
   [/niche|industry|category|vertical|type of business/i, "niche"],
-  [/(contact|owner|manager|person|point of contact|poc)\s*(name)?$/i, "contactName"],
-  [/role|title|position/i, "contactRole"],
+  [/(contact|owner|manager|person|point of contact|poc|decision\s*maker|^dm)\s*(name)?$|^(first|last|full|given|sur)\s*name$|^(first|last)$|^surname$|^who$/i, "contactName"],
+  [/role|title|position|^job$/i, "contactRole"],
   [/phone|mobile|cell|tel/i, "phone"],
   [/e-?mail/i, "email"],
   [/^(live\s*)?site\s*url$|live\s*(site|url)/i, "siteUrl"],
@@ -93,7 +93,9 @@ export function guessField(header: string): ImportField {
 export function guessMapping(headers: string[]): ImportField[] {
   const used = new Set<ImportField>();
   return headers.map((h) => {
-    const g = guessField(h);
+    let g = guessField(h);
+    // A second "Name" column next to the business name is the contact person.
+    if (g === "name" && used.has("name") && /^(\w+\s+)?name$/i.test(h.trim())) g = "contactName";
     if (g === "skip" || (used.has(g) && !MULTI_FIELDS.has(g))) return "skip";
     used.add(g);
     return g;
@@ -295,6 +297,10 @@ export function planImport(args: {
   const validStage = new Set(stages.map((s) => s.id));
   const validOwner = (id: string) => (memberIds ? memberIds.includes(id) : true);
   // Every column mapped to Notes. With more than one, each value is labeled with its column name.
+  // Every column mapped to Contact name (like First name and Last name), joined with a space in file order.
+  const contactNameHeaders = headers.filter((h, i) => options.mapping[i] === "contactName" && h !== undefined && !isSensitiveHeader(h));
+  const contactNameOf = (r: Record<string, string>) =>
+    contactNameHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(" ");
   const noteHeaders = headers.filter((h, i) => options.mapping[i] === "notes" && h !== undefined && !isSensitiveHeader(h));
   const notesOf = (r: Record<string, string>) => {
     const parts = noteHeaders.map((h) => [h, (r[h] ?? "").trim()] as const).filter(([, v]) => v);
@@ -313,7 +319,7 @@ export function planImport(args: {
     const parsed = rowSchema.safeParse({
       name: get(r, "name"),
       niche: get(r, "niche"),
-      contactName: get(r, "contactName"),
+      contactName: contactNameOf(r),
       contactRole: get(r, "contactRole"),
       phone: get(r, "phone"),
       email: get(r, "email"),

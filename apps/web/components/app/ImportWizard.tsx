@@ -42,6 +42,7 @@ type Preview = {
     line: number;
     name: string;
     contactName: string | null;
+    contactRole: string | null;
     phone: string | null;
     email: string | null;
     stage: string;
@@ -439,12 +440,13 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
               {preview.sample.length > 0 && (
                 <Paper withBorder radius="md" style={{ overflow: "hidden" }}>
                   <ScrollArea type="auto">
-                    <Table striped highlightOnHover verticalSpacing="xs" fz="sm" miw={760}>
+                    <Table striped highlightOnHover verticalSpacing="xs" fz="sm" miw={840}>
                       <Table.Thead>
                         <Table.Tr>
                           <Table.Th>Row</Table.Th>
                           <Table.Th>Business</Table.Th>
                           <Table.Th>Contact</Table.Th>
+                          <Table.Th>Role</Table.Th>
                           <Table.Th>Phone</Table.Th>
                           <Table.Th>Stage</Table.Th>
                           <Table.Th>Assigned to</Table.Th>
@@ -459,6 +461,7 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                             <Table.Td c="dimmed">{r.line}</Table.Td>
                             <Table.Td fw={700}>{r.name}</Table.Td>
                             <Table.Td c="dimmed">{r.contactName}</Table.Td>
+                            <Table.Td c="dimmed">{r.contactRole}</Table.Td>
                             <Table.Td>{r.phone}</Table.Td>
                             <Table.Td>{r.stage}</Table.Td>
                             <Table.Td>{r.owner}</Table.Td>

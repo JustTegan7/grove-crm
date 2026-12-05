@@ -237,7 +237,7 @@ describe("more import fields", () => {
     const keys = IMPORT_FIELDS.map((f) => f.key);
     expect(new Set(keys).size).toBe(keys.length);
     for (const f of IMPORT_FIELDS) expect(f.hint.length, f.key).toBeGreaterThan(0);
-    expect([...MULTI_FIELDS]).toEqual(["notes"]);
+    expect([...MULTI_FIELDS].sort()).toEqual(["contactName", "notes"]);
   });
 
   it("guesses the new columns without stealing the old ones", () => {
@@ -327,5 +327,33 @@ describe("template", () => {
     expect(labels).toHaveLength(keys.length);
     expect(guessMapping(labels)).toEqual(keys);
     expect(example.startsWith("Sample Coffee Co,")).toBe(true);
+  });
+});
+
+describe("contact name and role columns", () => {
+  it("guesses common contact and role headers", () => {
+    for (const h of ["Contact Name", "Owner Name", "Decision Maker", "DM", "Contact Person", "Full Name", "Point of Contact"]) {
+      expect(guessField(h), h).toBe("contactName");
+    }
+    for (const h of ["Role", "Title", "Job Title", "Contact Role", "Position", "Contact Title"]) {
+      expect(guessField(h), h).toBe("contactRole");
+    }
+  });
+
+  it("treats a second Name column as the contact and joins First and Last name", () => {
+    expect(guessMapping(["Business", "Name", "Role"])).toEqual(["name", "contactName", "contactRole"]);
+    expect(guessMapping(["Business Name", "First Name", "Last Name", "Title"])).toEqual(["name", "contactName", "contactName", "contactRole"]);
+  });
+
+  it("imports the joined contact name and the role", () => {
+    const plan = planImport({
+      headers: ["Business Name", "First Name", "Last Name", "Title"],
+      rows: [{ "Business Name": "Moon Dragon Games", "First Name": "Sam", "Last Name": "Lee", Title: "Owner" }],
+      options: { mapping: ["name", "contactName", "contactName", "contactRole"], defaultOwnerId: "u1", defaultStageId: stages[0].id, stageMap: {} } as ImportOptions,
+      stages,
+      existing: [],
+      today: "2026-12-04",
+    });
+    expect(plan.create[0]).toMatchObject({ contactName: "Sam Lee", contactRole: "Owner" });
   });
 });
