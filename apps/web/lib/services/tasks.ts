@@ -106,9 +106,16 @@ export async function completeTask(ctx: Ctx, raw: unknown) {
     return { message: "Done.", undo: makeUndo(ctx, { reopenTaskId: id }) };
   }
   const [c] = await db().select().from(contacts).where(and(eq(contacts.id, t.contactId), eq(contacts.workspaceId, ctx.workspace.id)));
-  const [stages, steps] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id)]);
+  const [stages, steps, stepRow] = await Promise.all([
+    loadStages(ctx.workspace.id),
+    loadSteps(ctx.workspace.id),
+    // The step's day, even if a manager has since removed it from the cadence.
+    t.cadenceStepId
+      ? db().select({ day: cadenceSteps.day }).from(cadenceSteps).where(and(eq(cadenceSteps.id, t.cadenceStepId), eq(cadenceSteps.workspaceId, ctx.workspace.id)))
+      : Promise.resolve([]),
+  ]);
   const fx = onComplete({
-    task: { id: t.id, kind: t.kind, cadenceStepId: t.cadenceStepId, dueDate: t.dueDate },
+    task: { id: t.id, kind: t.kind, cadenceStepId: t.cadenceStepId, dueDate: t.dueDate, stepDay: stepRow[0]?.day ?? null },
     contact: toState(c),
     stages,
     steps,

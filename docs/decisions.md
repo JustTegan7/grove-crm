@@ -201,3 +201,10 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **Follow-up chips:** Overdue, Due today, Due this week (today plus 6 days), No follow-up set. Based on the earliest open task.
 - **Gaps on every row.** Each business shows a small "No address, phone" pill under its name so gaps are visible without filtering. Search also covers email and address now. New sort: Newest first.
 - Counts come from one aggregate query (`countGaps`) and respect visibility rules, so a salesperson only counts their own businesses.
+
+## Editable follow-up cadence (Dec 2026)
+- **Owners and managers edit the cadence** at `/cadence` (Workspace section and command palette). Salespeople see a note instead, and the service checks the role too.
+- **Steps are a list of day plus channel**, 1 to 20 steps, days 1 to 365, no repeat of the same day and channel. Saved in day order, with call, text, email on the same day. A visual timeline shows the spacing.
+- **Saving keeps matching steps.** A step with the same day and channel keeps its id; removed steps are soft deleted; new ones are inserted (`planCadence` in `@grove/core`).
+- **Leads part way through are not reset.** Reminders already scheduled stay. When one is completed, the next step is the one after it in the new order, or, if its step was removed, the first step on a later day. A step added earlier than where a lead already is gets skipped for that lead.
+- **Check-ins and recycling timing** are on the same page: days between client check-ins and days before a recycled lead comes back, only for stages that already use them (turning these on for a stage stays a setup choice). A business's own check-in frequency still wins.

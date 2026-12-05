@@ -12,6 +12,7 @@ import * as messages from "../../lib/services/messages";
 import * as invites from "../../lib/services/invites";
 import { safeMessage } from "../../lib/safe-error";
 import * as settings from "../../lib/services/settings";
+import * as cadence from "../../lib/services/cadence";
 
 // Thin wrappers: build ctx, call a service, refresh the pages.
 export type ActionResult = { ok: true; message: string; id?: string; undo?: string } | { ok: false; error: string };
@@ -103,4 +104,11 @@ export async function revokeInviteAction(id: string) {
 }
 export async function setVisibilityAction(f: FormData) {
   return run((ctx) => settings.setVisibility(ctx, formObj(f)));
+}
+
+export async function saveCadenceAction(input: { steps: { day: number; channel: string }[] }) {
+  return run((ctx) => cadence.saveCadence(ctx, input));
+}
+export async function saveStageTimingAction(input: { stages: { id: string; checkinDays?: number; resurfaceDays?: number }[] }) {
+  return run((ctx) => cadence.saveStageTiming(ctx, input));
 }
