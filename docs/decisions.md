@@ -230,3 +230,10 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **When:** the daily cron checks every inbox before sending automatic emails, so nobody who just replied gets the next step. Opening Today also checks that person's inbox in the background (`after()`), at most every 10 minutes, claimed with `replies_checked_at` so overlapping loads do not double run. A Check for replies now button is on Email sending. Each check overlaps the last by an hour and first looks back 3 days; Gmail ids are unique per inbox so nothing is saved twice.
 - **Where it shows:** a New replies card on Today (unseen, own businesses unless viewing Everyone) and Emails from them on the business page, which marks them seen.
 - Free: Gmail API and Google Cloud cost nothing at this volume.
+
+## Google Maps on the Lead Map (Dec 2026)
+- **Google Maps when `NEXT_PUBLIC_GOOGLE_MAPS_KEY` is set**, otherwise the OpenStreetMap map as before, so the page never breaks. Both sit behind `components/app/mapEngines.ts` (pins, fit, fly, my location, tap to move pin), so LeadMap does not know which one is drawing.
+- **Map, Satellite and Hybrid** views, smooth zoom, the built-in Street View person, and a **Street View** button on a selected business that opens the nearest outdoor panorama facing the address.
+- **Pins are Advanced Markers** (needs a Map ID: `NEXT_PUBLIC_GOOGLE_MAP_ID`, falls back to Google's `DEMO_MAP_ID`).
+- **Cost:** Dynamic Maps are free up to 10,000 loads a month, far above team use. The browser key is restricted to thegrovecms.com and to the Maps JavaScript API. Google Cloud needs a billing account on file.
+- Geocoding stays on the free Census and Nominatim lookups.
