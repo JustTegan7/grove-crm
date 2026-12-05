@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NavLink } from "@mantine/core";
-import { IconBiz, IconMap, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
+import { IconBiz, IconClock, IconMap, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
 
 const ITEMS = [
   { href: "/today", label: "Today", Icon: IconToday },
@@ -39,6 +39,7 @@ export function SideNav({ badge }: { badge: number }) {
 /** Setup pages for owners and managers, shown as a labeled section so they are easy to find. */
 export const WORKSPACE_ITEMS = [
   { href: "/import", label: "Import from CSV", description: "Bring in a spreadsheet", Icon: IconUpload },
+  { href: "/cadence", label: "Follow-up cadence", description: "When reminders come up", Icon: IconClock },
   { href: "/templates", label: "Message templates", description: "Texts and emails", Icon: IconTemplate },
   { href: "/team", label: "Team and waitlist", description: "People and visibility", Icon: IconTeam },
 ];

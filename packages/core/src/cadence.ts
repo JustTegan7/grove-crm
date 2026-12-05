@@ -159,7 +159,12 @@ export function onComplete(args: {
       }
     }
 
-    const nextStep = ordered.find((s) => !done.includes(s.id));
+    // Continue after the step just finished. If a manager removed that step,
+    // pick up with the first step on a later day so nobody restarts the cadence.
+    const at = ordered.findIndex((s) => s.id === task.cadenceStepId);
+    const stepDay = task.stepDay;
+    const remaining = at >= 0 ? ordered.slice(at + 1) : stepDay != null ? ordered.filter((s) => s.day > stepDay) : ordered;
+    const nextStep = remaining.find((s) => !done.includes(s.id));
     if (nextStep && contact.cadenceStartedOn) {
       const t = followupTask(nextStep, contact.cadenceStartedOn, today, contact.ownerId);
       fx.createTasks.push(t);

@@ -48,6 +48,8 @@ export interface OpenTask {
   kind: TaskKind;
   cadenceStepId: string | null;
   dueDate: Ymd;
+  /** Day of the task's cadence step, kept even if a manager later removed that step. */
+  stepDay?: number | null;
 }
 
 export interface NewTask {

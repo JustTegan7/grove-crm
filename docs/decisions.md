@@ -194,3 +194,10 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **Opens where you are.** The Map asks for location on open and follows you (watchPosition) so distances stay current while walking. The first fix centers on you at street level. Without location it reopens at the last view (saved per browser), then falls back to fitting all pins.
 - **Narrowing down:** search by name, contact or address; distance filter (1, 5, 10 mi, Any) once location is known; the list shows only what is on screen ("In this area") or everything.
 - **Move pin.** When the lookup lands a pin on the wrong spot, Move pin then a tap on the map (or Pin to my spot at the door) saves it by hand. It is stored against the current address, so the geocoder leaves it alone until the address is edited.
+
+## Editable follow-up cadence (Dec 2026)
+- **Owners and managers edit the cadence** at `/cadence` (Workspace section and command palette). Salespeople see a note instead, and the service checks the role too.
+- **Steps are a list of day plus channel**, 1 to 20 steps, days 1 to 365, no repeat of the same day and channel. Saved in day order, with call, text, email on the same day. A visual timeline shows the spacing.
+- **Saving keeps matching steps.** A step with the same day and channel keeps its id; removed steps are soft deleted; new ones are inserted (`planCadence` in `@grove/core`).
+- **Leads part way through are not reset.** Reminders already scheduled stay. When one is completed, the next step is the one after it in the new order, or, if its step was removed, the first step on a later day. A step added earlier than where a lead already is gets skipped for that lead.
+- **Check-ins and recycling timing** are on the same page: days between client check-ins and days before a recycled lead comes back, only for stages that already use them (turning these on for a stage stays a setup choice). A business's own check-in frequency still wins.

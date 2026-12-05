@@ -12,6 +12,7 @@ export const IconPlus = () => <svg {...P}><path d="M12 5v14M5 12h14" /></svg>;
 export const IconUpload = () => <svg {...P}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>;
 export const IconDownload = () => <svg {...P}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>;
 export const IconTemplate = () => <svg {...P}><path d="M4 4h16v12H8l-4 4z" /><path d="M8 8h8M8 12h5" /></svg>;
+export const IconClock = () => <svg {...P}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>;
 export const IconTeam = () => <svg {...P}><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6" /></svg>;
 export const IconFile = () => <svg {...P}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></svg>;
 export const IconCheck = () => <svg {...P}><path d="M20 6 9 17l-5-5" /></svg>;
