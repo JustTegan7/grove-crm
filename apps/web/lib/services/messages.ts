@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { messageTemplates } from "@grove/db";
-import { firstName, renderMessage, unknownFields } from "@grove/core";
+import { firstName, renderMessage, unknownFields, withFooter } from "@grove/core";
 import { db } from "../db";
 import { requireRole, type Ctx } from "./ctx";
 
@@ -81,7 +81,8 @@ export function pickTemplate(all: MessageTemplateView[], channel: string, day: n
   return forChannel.find((t) => day != null && t.day === day) ?? forChannel.find((t) => t.day == null) ?? null;
 }
 
-export function fillTemplate(t: MessageTemplateView, v: { business: string; contactName: string | null; owner: string; company: string }) {
+export function fillTemplate(t: MessageTemplateView, v: { business: string; contactName: string | null; owner: string; company: string; footer?: string | null }) {
   const values = { business: v.business, contact: v.contactName, first_name: firstName(v.contactName), owner: firstName(v.owner) ?? v.owner, company: v.company };
-  return { subject: t.subject ? renderMessage(t.subject, values) : null, body: renderMessage(t.body, values) };
+  const body = renderMessage(t.body, values);
+  return { subject: t.subject ? renderMessage(t.subject, values) : null, body: t.channel === "email" ? withFooter(body, v.footer, values) : body };
 }

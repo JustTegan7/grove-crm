@@ -16,7 +16,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const members = await loadMembers(ctx.workspace.id);
   const ownerId = owner === "all" ? undefined : owner && members.some((m) => m.id === owner) ? owner : ctx.userId;
   const [open, done, templates] = await Promise.all([listOpenTasks(ctx, { mine: false, ownerId }), listRecentlyDone(ctx, { ownerId }), listMessageTemplates(ctx)]);
-  const source = { templates, company: ctx.workspace.name, sender: ctx.name };
+  const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   const views = open.map((t) => toTaskView(t, members, source));
   const week = addDays(ctx.today, 7);
   const groups: [string, TaskView[]][] = [

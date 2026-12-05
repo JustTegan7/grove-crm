@@ -100,6 +100,8 @@ export const workspaces = pgTable("workspaces", {
   visibility: text("visibility").notNull().default("team"),
   // Email follow-up steps send on their own from each owner's connected Google account.
   autoEmail: boolean("auto_email").notNull().default(false),
+  // Added under every follow-up email: opt-out line and mailing address. Merge fields allowed.
+  emailFooter: text("email_footer"),
   ...stamps,
 });
 

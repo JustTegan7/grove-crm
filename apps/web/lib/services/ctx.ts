@@ -15,7 +15,7 @@ export interface Ctx {
   name: string;
   email: string;
   role: Role;
-  workspace: { id: string; name: string; timezone: string; visibility: Visibility };
+  workspace: { id: string; name: string; timezone: string; visibility: Visibility; emailFooter: string | null };
   /** YYYY-MM-DD in the user's (or workspace's) time zone. */
   today: string;
 }
@@ -54,7 +54,7 @@ async function loadCtx(h: Headers): Promise<Ctx | "no-workspace" | null> {
     name: u.name,
     email: u.email,
     role: m.role,
-    workspace: { id: m.ws.id, name: m.ws.name, timezone: m.ws.timezone, visibility: m.ws.visibility === "own" ? "own" : "team" },
+    workspace: { id: m.ws.id, name: m.ws.name, timezone: m.ws.timezone, visibility: m.ws.visibility === "own" ? "own" : "team", emailFooter: m.ws.emailFooter },
     today: todayIn(tz, new Date()),
   };
 }

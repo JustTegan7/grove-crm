@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getCtx } from "../../../lib/services/ctx";
 import { autoEmailQueueSize, getEmailSettings } from "../../../lib/services/autoEmail";
-import { AutoEmailSwitch, DisconnectGoogle } from "../../../components/app/AutoEmail";
+import { AutoEmailSwitch, DisconnectGoogle, FooterEditor } from "../../../components/app/AutoEmail";
 
 export const metadata: Metadata = { title: "Email sending" };
 
@@ -57,6 +57,8 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
           {s.canToggle && (
             <section className="card space-y-4 p-5" aria-labelledby="h-team">
               <h2 id="h-team" className="font-bold">Automatic email for the team</h2>
+              <FooterEditor draft={s.footerDraft} saved={Boolean(s.footer)} preview={{ company: ctx.workspace.name }} />
+              <hr className="border-line" />
               <AutoEmailSwitch on={s.autoEmail} />
               {s.autoEmail && <p className="text-sm text-muted">{queued} email {queued === 1 ? "step is" : "steps are"} due and will send at the next morning run if the owner is connected.</p>}
               <ul className="divide-y divide-line text-sm">

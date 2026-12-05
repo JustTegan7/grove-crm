@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { activities, cadenceSteps, contacts, googleConnections, messageTemplates, tasks, user, workspaces } from "@grove/db";
-import { AUTO_EMAIL_DAILY_CAP, autoEmailEarliest, autoEmailEligible, onComplete, todayIn } from "@grove/core";
+import { AUTO_EMAIL_DAILY_CAP, DEFAULT_EMAIL_FOOTER, FOOTER_ADDRESS_PLACEHOLDER, autoEmailEarliest, autoEmailEligible, onComplete, todayIn, unknownFields } from "@grove/core";
 import { z } from "zod";
 import { db } from "../db";
 import { decryptSecret, encryptSecret } from "../crypto";
@@ -13,7 +13,7 @@ import { loadMembers, loadStages, loadSteps } from "./workspace";
 
 /** What the Email sending page shows: the switch, your connection and, for managers, the team's. */
 export async function getEmailSettings(ctx: Ctx) {
-  const [ws] = await db().select({ autoEmail: workspaces.autoEmail }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
+  const [ws] = await db().select({ autoEmail: workspaces.autoEmail, footer: workspaces.emailFooter }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
   const members = await loadMembers(ctx.workspace.id);
   const conns = await db()
     .select({ userId: googleConnections.userId, email: googleConnections.email, lastError: googleConnections.lastError })
@@ -24,6 +24,8 @@ export async function getEmailSettings(ctx: Ctx) {
   return {
     available: googleEnabled(),
     autoEmail: ws?.autoEmail ?? false,
+    footer: ws?.footer ?? null,
+    footerDraft: ws?.footer ?? DEFAULT_EMAIL_FOOTER,
     canToggle: manager,
     mine,
     team: manager ? members.map((m) => ({ id: m.id, name: m.name, connected: conns.find((c) => c.userId === m.id) ?? null })) : [],
@@ -34,6 +36,7 @@ export async function setWorkspaceAutoEmail(ctx: Ctx, raw: unknown) {
   requireRole(ctx, ["owner", "manager"]);
   const { on } = z.object({ on: z.boolean() }).parse(raw);
   if (on && !googleEnabled()) throw new Error("Google sending is not set up on the server yet.");
+  if (on && !ctx.workspace.emailFooter?.trim()) throw new Error("Save an email footer with your opt-out line and mailing address first. It is on the Email sending page.");
   await db().update(workspaces).set({ autoEmail: on }).where(eq(workspaces.id, ctx.workspace.id));
   return { message: on ? "Email follow-ups will now send automatically." : "Automatic emails are off. Email steps stay on Today as tasks." };
 }
@@ -138,7 +141,7 @@ export async function runAutoEmails(now: Date): Promise<AutoEmailResult> {
       if (!claimed.length) continue;
 
       const ownerName = people.find((p) => p.id === ownerId)?.name ?? ws.name;
-      const filled = fillTemplate(tpl, { business: contact.name, contactName: contact.contactName, owner: ownerName, company: ws.name });
+      const filled = fillTemplate(tpl, { business: contact.name, contactName: contact.contactName, owner: ownerName, company: ws.name, footer: ws.emailFooter });
       const subject = filled.subject?.trim() || `Following up, ${contact.name}`;
       const ctx = { userId: ownerId, name: ownerName, email: conn.email, role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility }, today } as Ctx;
 
@@ -195,4 +198,17 @@ export async function workspaceAutoEmail(ctx: Ctx): Promise<boolean | null> {
   if (!googleEnabled()) return null;
   const [ws] = await db().select({ on: workspaces.autoEmail }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
   return ws?.on ?? false;
+}
+
+const footerInput = z.object({ footer: z.string().trim().min(20, "Add an opt-out line and your mailing address.").max(600, "Keep the footer under 600 characters.") });
+
+/** The footer added under every follow-up email, automatic or opened from Today. */
+export async function saveEmailFooter(ctx: Ctx, raw: unknown) {
+  requireRole(ctx, ["owner", "manager"]);
+  const { footer } = footerInput.parse(raw);
+  if (footer.includes(FOOTER_ADDRESS_PLACEHOLDER)) throw new Error("Replace [your mailing address] with your real business address.");
+  const bad = unknownFields(footer);
+  if (bad.length) throw new Error(`Unknown field ${bad.map((b) => `{{${b}}}`).join(", ")}. Check the spelling.`);
+  await db().update(workspaces).set({ emailFooter: footer }).where(eq(workspaces.id, ctx.workspace.id));
+  return { message: "Footer saved. It is added to every follow-up email." };
 }

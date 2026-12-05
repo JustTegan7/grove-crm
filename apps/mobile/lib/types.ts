@@ -5,7 +5,7 @@ export interface MessageTemplate { id: string; name: string; channel: Channel; d
 
 export interface Me {
   user: { id: string; name: string; email: string; role: Role };
-  workspace: { id: string; name: string; timezone: string };
+  workspace: { id: string; name: string; timezone: string; emailFooter?: string | null };
   today: string;
   canSeeAll: boolean;
   dueCount: number;

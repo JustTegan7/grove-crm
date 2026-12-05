@@ -28,7 +28,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     stageCounts(ctx),
     listMessageTemplates(ctx),
   ]);
-  const source = { templates, company: ctx.workspace.name, sender: ctx.name };
+  const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   const views = open.map((t) => toTaskView(t, members, source));
   const overdue = views.filter((t) => t.dueDate < ctx.today);
   const dueToday = views.filter((t) => t.dueDate === ctx.today);
