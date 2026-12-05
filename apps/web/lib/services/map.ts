@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { contacts } from "@grove/db";
-import { geocodeQuery, needsGeocode, pointOf, type LatLng } from "@grove/core";
+import { geocodeQuery, movePinInput, needsGeocode, pointOf, type LatLng } from "@grove/core";
 import { db } from "../db";
 import type { Ctx } from "./ctx";
 import { visibleContacts } from "./contacts";
@@ -144,4 +144,23 @@ export async function geocodePending(ctx: Ctx) {
   const [{ left }] = await db().select({ left: sql<number>`count(*)::int` }).from(contacts).where(scope);
   // If every lookup errored, stop the loop so the page does not spin.
   return { placed, notFound, errors, left: errors === batch.length && batch.length > 0 ? 0 : left, stalled: errors === batch.length && batch.length > 0 };
+}
+
+/**
+ * Places a pin by hand. It is saved against the current address, so it stays until the
+ * address is edited (a new address gets looked up again).
+ */
+export async function movePin(ctx: Ctx, raw: unknown) {
+  const { id, lat, lng } = movePinInput.parse(raw);
+  const [row] = await db()
+    .select({ address: contacts.address })
+    .from(contacts)
+    .where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), visibleContacts(ctx)));
+  if (!row) throw new Error("That business was not found.");
+  if (!row.address?.trim()) throw new Error("Add an address to this business first.");
+  await db()
+    .update(contacts)
+    .set({ lat, lng, geocodedAddress: row.address })
+    .where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id)));
+  return { message: "Pin moved." };
 }
