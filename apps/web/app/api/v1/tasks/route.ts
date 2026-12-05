@@ -13,6 +13,6 @@ export const GET = api(async (ctx, request) => {
     loadMembers(ctx.workspace.id),
     listMessageTemplates(ctx),
   ]);
-  const source = { templates, company: ctx.workspace.name, sender: ctx.name };
+  const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   return { today: ctx.today, tasks: open.map((t) => toTaskView(t, members, source)) };
 });

@@ -119,6 +119,9 @@ export async function setWorkspaceAutoEmailAction(on: boolean) {
 export async function setContactAutoEmailAction(id: string, on: boolean) {
   return run((ctx) => autoEmail.setContactAutoEmail(ctx, { id, on }));
 }
+export async function saveEmailFooterAction(f: FormData) {
+  return run((ctx) => autoEmail.saveEmailFooter(ctx, formObj(f)));
+}
 export async function disconnectGoogleAction() {
   return run((ctx) => autoEmail.disconnectGoogle(ctx));
 }

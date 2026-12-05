@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Body, Button, Card, Chip, Empty, Input, Screen } from "../../components/ui";
 import { api, upload } from "../../lib/api";
-import { dueLabel, extractLinks, firstName, renderMessage, webHref } from "../../lib/shared";
+import { dueLabel, extractLinks, firstName, renderMessage, webHref, withFooter } from "../../lib/shared";
 import { callLink, mailLink, open, smsLink } from "../../lib/links";
 import { useMe, useSession } from "../../lib/session";
 import { useTheme } from "../../lib/theme";
@@ -142,7 +142,7 @@ export default function BusinessScreen() {
           <Body small muted>Message templates (filled in for {c.name})</Body>
           {me.templates.map((tpl) => {
             const v = { business: c.name, contact: c.contactName, first_name: firstName(c.contactName), owner: firstName(me.user.name) ?? me.user.name, company: me.workspace.name };
-            const body = renderMessage(tpl.body, v);
+            const body = tpl.channel === "email" ? withFooter(renderMessage(tpl.body, v), me.workspace.emailFooter, v) : renderMessage(tpl.body, v);
             const subject = tpl.subject ? renderMessage(tpl.subject, v) : null;
             const canOpen = (tpl.channel === "text" && c.phone) || (tpl.channel === "email" && c.email);
             return (

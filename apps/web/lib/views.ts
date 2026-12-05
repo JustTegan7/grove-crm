@@ -8,6 +8,7 @@ export interface MessageSource {
   templates: MessageTemplateView[];
   company: string;
   sender: string;
+  footer?: string | null;
 }
 
 export function toTaskView(t: TaskRow, members: Member[], source?: MessageSource): TaskView {
@@ -26,6 +27,6 @@ export function toTaskView(t: TaskRow, members: Member[], source?: MessageSource
     contactPhone: t.contactPhone,
     contactEmail: t.contactEmail,
     owner: m ? { name: m.name, color: m.color } : undefined,
-    message: tpl && source ? fillTemplate(tpl, { business: t.contactName ?? "", contactName: t.contactPerson, owner: source.sender, company: source.company }) : undefined,
+    message: tpl && source ? fillTemplate(tpl, { business: t.contactName ?? "", contactName: t.contactPerson, owner: source.sender, company: source.company, footer: source.footer }) : undefined,
   };
 }

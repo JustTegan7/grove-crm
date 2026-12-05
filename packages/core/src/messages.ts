@@ -91,3 +91,14 @@ export const defaultMessageTemplates: DefaultMessageTemplate[] = [
     body: "Hi {{first_name}}, it's {{owner}} with {{company}}. This is my last check-in for now about {{business}}. Is there anything I can help with?",
   },
 ];
+
+/** Starting footer. The address placeholder must be replaced before it can be saved. */
+export const FOOTER_ADDRESS_PLACEHOLDER = "[your mailing address]";
+export const DEFAULT_EMAIL_FOOTER = `If you'd rather not hear from me, just reply STOP and I won't email you again.\n{{company}}, ${FOOTER_ADDRESS_PLACEHOLDER}`;
+
+/** Adds the workspace footer under an email body, with merge fields filled in. */
+export function withFooter(body: string, footer: string | null | undefined, values: MergeValues): string {
+  const f = footer?.trim();
+  if (!f) return body;
+  return `${body.trimEnd()}\n\n${renderMessage(f, values)}`;
+}

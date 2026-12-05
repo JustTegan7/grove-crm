@@ -217,3 +217,8 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **Skipped, left as a task:** no email address, no email template, owner not connected, connection needing reconnect, business switched to manual. Calls and texts always stay manual.
 - **Replies are not read.** They replied still stops the cadence. Reading replies would need a restricted Gmail scope and Google's security review; revisit with a per-connection service (Nylas type) before selling Grove widely.
 - **Setup:** Google Cloud OAuth client (Web), consent screen type Internal while only Evergreen Workspace accounts connect (no Google review needed), Gmail API enabled, redirect URI `https://thegrovecms.com/api/google/callback`. Env vars `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GROVE_TOKEN_KEY` (`openssl rand -base64 32`).
+
+## Email footer (Dec 2026)
+- **One footer per workspace** (`workspaces.email_footer`), edited by owners and managers on the Email sending page with a live preview. Merge fields work in it. Added under the body of every email follow-up: automatic sends, the prefilled email on Today and Tasks, and the phone app's templates. Calls and texts get no footer.
+- **Required before automatic email can be switched on**, since cold email needs an opt-out and a mailing address (CAN-SPAM). The starting text has an address placeholder that must be replaced before it saves.
+- Grove does not read replies, so a STOP reply is handled by moving the business to Do Not Contact by hand.

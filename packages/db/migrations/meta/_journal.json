@@ -78,6 +78,13 @@
       "when": 1796454093568,
       "tag": "0010_auto_email",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796457618800,
+      "tag": "0011_email_footer",
+      "breakpoints": true
     }
   ]
 }
