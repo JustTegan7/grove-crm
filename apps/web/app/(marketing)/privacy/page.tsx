@@ -21,6 +21,7 @@ export default function PrivacyPage() {
           <li>Files and photos you attach to a business. They are stored privately and only people in your workspace can open them.</li>
           <li>If you turn on daily reminders in the phone app, a push notification token for your device and your time zone, so the reminder arrives at the right hour.</li>
           <li>If you join the waitlist, your email, only to tell you when Grove is ready.</li>
+          <li>If you connect a Google account to send follow-up emails: that account&apos;s email address and an encrypted access token. Grove asks only for permission to send email. It cannot read, search or delete your mail, and it sends only the follow-up emails your team has set up. You can disconnect at any time on the Email sending page or in your Google account settings.</li>
           <li>Billing, when it applies: payments are handled by Stripe. Grove never sees or stores your card number.</li>
         </ul>
 
@@ -35,7 +36,7 @@ export default function PrivacyPage() {
         <p>The phone app asks for the camera only when you scan a login QR code or take a photo to attach to a business. It asks for your photo library only when you choose a photo to attach. Grove does not read your camera or photos at any other time.</p>
 
         <h2 className={H}>Who handles data for us</h2>
-        <p>Grove uses a small set of providers to run: Vercel (hosting and private file storage), Neon (database), Resend (email), Stripe (payments) and Expo (delivering push notifications). They process data only to provide those services.</p>
+        <p>Grove uses a small set of providers to run: Vercel (hosting and private file storage), Neon (database), Resend (email), Google (sending follow-up emails from accounts you connect), Stripe (payments) and Expo (delivering push notifications). They process data only to provide those services.</p>
 
         <h2 className={H}>How long we keep it</h2>
         <p>Your data stays while your account is active. When a business is moved to Recycle Bin or Do Not Contact, the person details (contact name, role, phone, email and social links) are cleared after 28 days, and the business name and history are kept. Deleted accounts are removed as described below.</p>

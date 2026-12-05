@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/cron/retention", "schedule": "0 11 * * *" },
-    { "path": "/api/cron/reminders", "schedule": "0 16 * * *" }
+    { "path": "/api/cron/reminders", "schedule": "0 16 * * *" },
+    { "path": "/api/cron/auto-email", "schedule": "0 17 * * *" }
   ]
 }

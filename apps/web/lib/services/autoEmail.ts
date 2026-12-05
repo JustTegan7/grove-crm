@@ -1,0 +1,198 @@
+import "server-only";
+import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { activities, cadenceSteps, contacts, googleConnections, messageTemplates, tasks, user, workspaces } from "@grove/db";
+import { AUTO_EMAIL_DAILY_CAP, autoEmailEarliest, autoEmailEligible, onComplete, todayIn } from "@grove/core";
+import { z } from "zod";
+import { db } from "../db";
+import { decryptSecret, encryptSecret } from "../crypto";
+import { accessToken, GoogleError, googleEnabled, revokeToken, sendGmail } from "../google";
+import { canSeeAll, requireRole, type Ctx } from "./ctx";
+import { applyEffects, toState } from "./effects";
+import { fillTemplate, pickTemplate } from "./messages";
+import { loadMembers, loadStages, loadSteps } from "./workspace";
+
+/** What the Email sending page shows: the switch, your connection and, for managers, the team's. */
+export async function getEmailSettings(ctx: Ctx) {
+  const [ws] = await db().select({ autoEmail: workspaces.autoEmail }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
+  const members = await loadMembers(ctx.workspace.id);
+  const conns = await db()
+    .select({ userId: googleConnections.userId, email: googleConnections.email, lastError: googleConnections.lastError })
+    .from(googleConnections)
+    .where(inArray(googleConnections.userId, members.map((m) => m.id)));
+  const mine = conns.find((c) => c.userId === ctx.userId) ?? null;
+  const manager = ctx.role === "owner" || ctx.role === "manager";
+  return {
+    available: googleEnabled(),
+    autoEmail: ws?.autoEmail ?? false,
+    canToggle: manager,
+    mine,
+    team: manager ? members.map((m) => ({ id: m.id, name: m.name, connected: conns.find((c) => c.userId === m.id) ?? null })) : [],
+  };
+}
+
+export async function setWorkspaceAutoEmail(ctx: Ctx, raw: unknown) {
+  requireRole(ctx, ["owner", "manager"]);
+  const { on } = z.object({ on: z.boolean() }).parse(raw);
+  if (on && !googleEnabled()) throw new Error("Google sending is not set up on the server yet.");
+  await db().update(workspaces).set({ autoEmail: on }).where(eq(workspaces.id, ctx.workspace.id));
+  return { message: on ? "Email follow-ups will now send automatically." : "Automatic emails are off. Email steps stay on Today as tasks." };
+}
+
+/** Per business off switch. Anyone who can see the business can change it. */
+export async function setContactAutoEmail(ctx: Ctx, raw: unknown) {
+  const { id, on } = z.object({ id: z.string().uuid(), on: z.boolean() }).parse(raw);
+  const res = await db()
+    .update(contacts)
+    .set({ autoEmail: on })
+    .where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), canSeeAll(ctx) ? undefined : eq(contacts.ownerId, ctx.userId)))
+    .returning({ id: contacts.id });
+  if (!res.length) throw new Error("That business was not found.");
+  return { message: on ? "Automatic emails on for this business." : "Automatic emails off for this business. Its email steps stay as tasks." };
+}
+
+export async function saveGoogleConnection(userId: string, email: string, refreshToken: string) {
+  const sealed = encryptSecret(refreshToken);
+  await db()
+    .insert(googleConnections)
+    .values({ userId, email, refreshToken: sealed })
+    .onConflictDoUpdate({ target: googleConnections.userId, set: { email, refreshToken: sealed, lastError: null, updatedAt: new Date() } });
+}
+
+export async function disconnectGoogle(ctx: Ctx) {
+  const [row] = await db().delete(googleConnections).where(eq(googleConnections.userId, ctx.userId)).returning();
+  if (row) await revokeToken(decryptSecret(row.refreshToken)).catch(() => undefined);
+  return { message: "Google disconnected. Your email steps will stay as tasks." };
+}
+
+export interface AutoEmailResult {
+  workspaces: number;
+  sent: number;
+  skipped: number;
+  failed: number;
+}
+
+/**
+ * Daily job. For each workspace with automatic email on, sends email follow-up steps that are
+ * due (up to 2 days overdue) from the business owner's Google account, then completes the
+ * task the normal way so the next step is scheduled. Anything that cannot send stays a task.
+ */
+export async function runAutoEmails(now: Date): Promise<AutoEmailResult> {
+  const out: AutoEmailResult = { workspaces: 0, sent: 0, skipped: 0, failed: 0 };
+  if (!googleEnabled()) return out;
+  const wss = await db().select().from(workspaces).where(and(eq(workspaces.autoEmail, true), isNull(workspaces.deletedAt)));
+  for (const ws of wss) {
+    out.workspaces++;
+    const today = todayIn(ws.timezone, now);
+    const rows = await db()
+      .select({ task: tasks, contact: contacts, stepDay: cadenceSteps.day })
+      .from(tasks)
+      .innerJoin(contacts, eq(contacts.id, tasks.contactId))
+      .leftJoin(cadenceSteps, eq(cadenceSteps.id, tasks.cadenceStepId))
+      .where(
+        and(
+          eq(tasks.workspaceId, ws.id),
+          eq(tasks.kind, "followup"),
+          eq(tasks.channel, "email"),
+          isNull(tasks.doneAt),
+          isNull(tasks.deletedAt),
+          isNull(tasks.autoSentAt),
+          lte(tasks.dueDate, today),
+          gte(tasks.dueDate, autoEmailEarliest(today)),
+          isNull(contacts.deletedAt),
+          eq(contacts.autoEmail, true),
+        ),
+      )
+      .orderBy(asc(tasks.dueDate))
+      .limit(1000);
+    if (!rows.length) continue;
+
+    const [stages, steps, templates, conns, people] = await Promise.all([
+      loadStages(ws.id),
+      loadSteps(ws.id),
+      db().select().from(messageTemplates).where(and(eq(messageTemplates.workspaceId, ws.id), isNull(messageTemplates.deletedAt), eq(messageTemplates.channel, "email"))),
+      db().select().from(googleConnections),
+      db().select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, [...new Set(rows.map((r) => r.contact.ownerId))])),
+    ]);
+    const tokens = new Map<string, string | null>();
+    const sentBy = new Map<string, number>();
+
+    for (const { task, contact, stepDay } of rows) {
+      if (!autoEmailEligible(task, contact, today)) continue;
+      const ownerId = contact.ownerId;
+      const conn = conns.find((c) => c.userId === ownerId);
+      if (!conn || conn.lastError || (sentBy.get(ownerId) ?? 0) >= AUTO_EMAIL_DAILY_CAP) {
+        out.skipped++;
+        continue;
+      }
+      const tpl = pickTemplate(templates, "email", stepDay ?? null);
+      if (!tpl) {
+        out.skipped++;
+        continue;
+      }
+      // Claim the task first so a retry or an overlapping run can never send it twice.
+      const claimed = await db()
+        .update(tasks)
+        .set({ autoSentAt: new Date() })
+        .where(and(eq(tasks.id, task.id), isNull(tasks.autoSentAt), isNull(tasks.doneAt)))
+        .returning({ id: tasks.id });
+      if (!claimed.length) continue;
+
+      const ownerName = people.find((p) => p.id === ownerId)?.name ?? ws.name;
+      const filled = fillTemplate(tpl, { business: contact.name, contactName: contact.contactName, owner: ownerName, company: ws.name });
+      const subject = filled.subject?.trim() || `Following up, ${contact.name}`;
+      const ctx = { userId: ownerId, name: ownerName, email: conn.email, role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility }, today } as Ctx;
+
+      try {
+        if (!tokens.has(ownerId)) tokens.set(ownerId, await accessToken(decryptSecret(conn.refreshToken)));
+        await sendGmail(tokens.get(ownerId)!, { fromName: ownerName, fromEmail: conn.email, to: contact.email!.trim(), subject, text: filled.body });
+      } catch (e) {
+        out.failed++;
+        const reason = e instanceof GoogleError && e.needsReconnect ? "Google access was removed. Reconnect on the Email sending page." : "Google would not send it.";
+        if (e instanceof GoogleError && e.needsReconnect) {
+          conn.lastError = reason;
+          await db().update(googleConnections).set({ lastError: reason }).where(eq(googleConnections.id, conn.id));
+        }
+        console.error("Auto email failed", task.id, e);
+        await db().insert(activities).values({ workspaceId: ws.id, contactId: contact.id, actorId: ownerId, type: "system", body: `Automatic email did not send. ${reason} The task is still on Today to send by hand.` });
+        continue;
+      }
+
+      sentBy.set(ownerId, (sentBy.get(ownerId) ?? 0) + 1);
+      out.sent++;
+      const fx = onComplete({ task: { id: task.id, kind: task.kind, cadenceStepId: task.cadenceStepId, dueDate: task.dueDate, stepDay }, contact: toState(contact), stages, steps, today });
+      fx.activities.unshift({ type: "email", body: `Sent automatically from ${conn.email}: ${subject}` });
+      await applyEffects(ctx, contact.id, fx, [db().update(tasks).set({ doneAt: new Date() }).where(eq(tasks.id, task.id)) as never]);
+    }
+  }
+  return out;
+}
+
+/** Counts shown on the cadence page: how many email steps will go out next run. */
+export async function autoEmailQueueSize(ctx: Ctx) {
+  const [r] = await db()
+    .select({ n: sql<number>`count(*)::int` })
+    .from(tasks)
+    .innerJoin(contacts, eq(contacts.id, tasks.contactId))
+    .where(
+      and(
+        eq(tasks.workspaceId, ctx.workspace.id),
+        eq(tasks.kind, "followup"),
+        eq(tasks.channel, "email"),
+        isNull(tasks.doneAt),
+        isNull(tasks.deletedAt),
+        isNull(tasks.autoSentAt),
+        lte(tasks.dueDate, ctx.today),
+        gte(tasks.dueDate, autoEmailEarliest(ctx.today)),
+        eq(contacts.autoEmail, true),
+        isNull(contacts.deletedAt),
+      ),
+    );
+  return r?.n ?? 0;
+}
+
+/** Whether the workspace switch is on, for the business page. Null when Google sending is not set up. */
+export async function workspaceAutoEmail(ctx: Ctx): Promise<boolean | null> {
+  if (!googleEnabled()) return null;
+  const [ws] = await db().select({ on: workspaces.autoEmail }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
+  return ws?.on ?? false;
+}

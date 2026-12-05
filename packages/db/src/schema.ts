@@ -98,6 +98,8 @@ export const workspaces = pgTable("workspaces", {
   template: text("template").notNull().default("agency"),
   // "team": salespeople see everything. "own": salespeople see only their own businesses and tasks.
   visibility: text("visibility").notNull().default("team"),
+  // Email follow-up steps send on their own from each owner's connected Google account.
+  autoEmail: boolean("auto_email").notNull().default(false),
   ...stamps,
 });
 
@@ -179,6 +181,8 @@ export const contacts = pgTable(
     cadenceActive: boolean("cadence_active").notNull().default(false),
     cadenceDone: uuid("cadence_done").array().notNull().default(sql`'{}'::uuid[]`),
     cadenceStartedOn: date("cadence_started_on", { mode: "string" }),
+    /** Off means this business's email steps stay manual even when the workspace sends automatically. */
+    autoEmail: boolean("auto_email").notNull().default(true),
     lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
     stageChangedAt: timestamp("stage_changed_at", { withTimezone: true }).notNull().defaultNow(),
     createdBy: text("created_by").references(() => user.id),
@@ -204,6 +208,8 @@ export const tasks = pgTable(
     dueDate: date("due_date", { mode: "string" }).notNull(),
     doneAt: timestamp("done_at", { withTimezone: true }),
     cadenceStepId: uuid("cadence_step_id").references(() => cadenceSteps.id),
+    /** Set when the automatic sender picks the task up, so it is never sent twice. */
+    autoSentAt: timestamp("auto_sent_at", { withTimezone: true }),
     ownerId: text("owner_id").notNull().references(() => user.id),
     createdBy: text("created_by").references(() => user.id),
     ...stamps,
@@ -342,3 +348,15 @@ export const qrLogins = pgTable(
   },
   (t) => [index("qr_logins_expires").on(t.expiresAt)],
 );
+
+// A teammate's Google account, used to send follow-up emails from their own address.
+export const googleConnections = pgTable("google_connections", {
+  id: id(),
+  userId: text("user_id").notNull().unique().references(() => user.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  /** AES-256-GCM encrypted with GROVE_TOKEN_KEY. Never sent to the browser. */
+  refreshToken: text("refresh_token").notNull(),
+  /** Last send error, shown to the person so they can reconnect. Cleared on success. */
+  lastError: text("last_error"),
+  ...stamps,
+});
