@@ -26,3 +26,11 @@ describe("geo", () => {
     expect(formatMiles(12.6)).toBe("13 mi");
   });
 });
+
+describe("movePinInput", () => {
+  it("accepts a real spot and rejects off-map numbers", async () => {
+    const { movePinInput } = await import("./geo");
+    expect(movePinInput.safeParse({ id: "00000000-0000-7000-8000-000000000001", lat: 47.9, lng: -122.2 }).success).toBe(true);
+    expect(movePinInput.safeParse({ id: "00000000-0000-7000-8000-000000000001", lat: 95, lng: -122.2 }).success).toBe(false);
+  });
+});

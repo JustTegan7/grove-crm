@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 // Map helpers. Pure functions: the web app does the geocoder calls.
 
 export interface LatLng {
@@ -54,3 +56,10 @@ export function directionsHref(p: LatLng): string {
 export function mapSearchHref(address: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
+
+/** A pin placed by hand, for when the address lookup lands on the wrong spot. */
+export const movePinInput = z.object({
+  id: z.string().uuid(),
+  lat: z.coerce.number().min(-90).max(90),
+  lng: z.coerce.number().min(-180).max(180),
+});
