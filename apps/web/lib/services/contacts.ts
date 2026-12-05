@@ -107,6 +107,7 @@ export async function createContact(ctx: Ctx, raw: CreateContactInput | Record<s
       phone: input.phone,
       email: input.email,
       website: input.website,
+      address: input.address,
       stageId: stage.id,
       ownerId,
       createdBy: ctx.userId,

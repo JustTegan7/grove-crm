@@ -27,6 +27,7 @@ export const contactFields = {
     .refine((v) => v === null || z.email().safeParse(v).success, "Check the email"),
   website: optText(300),
   social: optText(500),
+  address: optText(300),
   tier: z
     .enum(TIERS)
     .optional()
@@ -55,6 +56,7 @@ export const createContactInput = z.object({
   phone: phoneInput,
   email: contactFields.email,
   website: contactFields.website,
+  address: contactFields.address,
   ownerId: z.string().min(1).optional(),
   stageId: z.string().uuid().optional(),
 });
@@ -64,6 +66,13 @@ export const updateContactInput = z.object({
   id: z.string().uuid(),
   ...contactFields,
   phone: phoneInput,
+  // Left out (an older phone app) keeps the saved address. Sent empty clears it.
+  address: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v || null)),
 });
 
 export const moveStageInput = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });

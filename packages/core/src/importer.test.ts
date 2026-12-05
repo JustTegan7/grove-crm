@@ -237,7 +237,7 @@ describe("more import fields", () => {
     const keys = IMPORT_FIELDS.map((f) => f.key);
     expect(new Set(keys).size).toBe(keys.length);
     for (const f of IMPORT_FIELDS) expect(f.hint.length, f.key).toBeGreaterThan(0);
-    expect([...MULTI_FIELDS].sort()).toEqual(["contactName", "notes"]);
+    expect([...MULTI_FIELDS].sort()).toEqual(["address", "contactName", "notes"]);
   });
 
   it("guesses the new columns without stealing the old ones", () => {
@@ -355,5 +355,24 @@ describe("contact name and role columns", () => {
       today: "2026-12-04",
     });
     expect(plan.create[0]).toMatchObject({ contactName: "Sam Lee", contactRole: "Owner" });
+  });
+});
+
+describe("address columns", () => {
+  it("guesses address parts and leaves Email Address alone", () => {
+    expect(guessMapping(["Business", "Email Address", "Street", "City", "State", "Zip"])).toEqual(["name", "email", "address", "address", "address", "address"]);
+    expect(guessField("Address")).toBe("address");
+  });
+
+  it("joins the parts with commas", () => {
+    const plan = planImport({
+      headers: ["Business", "Street", "City", "State", "Zip"],
+      rows: [{ Business: "Next Level", Street: "1 Main St", City: "Everett", State: "WA", Zip: "" }],
+      options: { mapping: ["name", "address", "address", "address", "address"], defaultOwnerId: "u1", defaultStageId: stages[0].id, stageMap: {} } as ImportOptions,
+      stages,
+      existing: [],
+      today: "2026-12-04",
+    });
+    expect(plan.create[0].address).toBe("1 Main St, Everett, WA");
   });
 });

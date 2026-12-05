@@ -220,6 +220,7 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
         email: r.email,
         website: r.website,
         social: r.social,
+        address: r.address,
         notes: r.notes,
         tier: r.tier,
         siteUrl: r.siteUrl,

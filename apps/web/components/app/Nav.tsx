@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NavLink } from "@mantine/core";
-import { IconBiz, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
+import { IconBiz, IconMap, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
 
 const ITEMS = [
   { href: "/today", label: "Today", Icon: IconToday },
   { href: "/pipeline", label: "Pipeline", Icon: IconPipeline },
   { href: "/businesses", label: "Businesses", Icon: IconBiz },
   { href: "/tasks", label: "Tasks", Icon: IconTasks },
+  { href: "/map", label: "Map", Icon: IconMap },
 ];
 
 export function SideNav({ badge }: { badge: number }) {
@@ -90,6 +91,7 @@ export function BottomTabs({ badge, onAdd }: { badge: number; onAdd: () => void 
       </button>
       {tab(2)}
       {tab(3)}
+      {tab(4)}
     </nav>
   );
 }
