@@ -21,7 +21,8 @@ export function googleAuthUrl(state: string, loginHint?: string) {
     response_type: "code",
     scope: GOOGLE_SCOPES.join(" "),
     access_type: "offline",
-    prompt: "consent",
+    // Always show the account chooser so a personal Gmail is not picked by mistake.
+    prompt: "select_account consent",
     include_granted_scopes: "true",
     state,
   });
