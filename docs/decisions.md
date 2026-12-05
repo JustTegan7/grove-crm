@@ -194,3 +194,10 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **Opens where you are.** The Map asks for location on open and follows you (watchPosition) so distances stay current while walking. The first fix centers on you at street level. Without location it reopens at the last view (saved per browser), then falls back to fitting all pins.
 - **Narrowing down:** search by name, contact or address; distance filter (1, 5, 10 mi, Any) once location is known; the list shows only what is on screen ("In this area") or everything.
 - **Move pin.** When the lookup lands a pin on the wrong spot, Move pin then a tap on the map (or Pin to my spot at the door) saves it by hand. It is stored against the current address, so the geocoder leaves it alone until the address is edited.
+
+## Smart lead filters (Dec 2026)
+- **Filters live in the URL.** `missing`, `match`, `due`, `pin`, `owner`, `tier`, `stage`, `sort` and `q` on `/businesses`, parsed and rebuilt by `parseLeadFilters` and `leadFiltersQuery` in `@grove/core`. Any filtered view can be bookmarked or shared with a teammate. Unknown values are dropped.
+- **Missing info chips with counts:** No address, No phone, No email, No contact name, No website (neither website nor live site URL), No socials, No way to reach (no phone, email or socials), plus Not found on map (address saved but the lookup failed). Blank or whitespace counts as missing. Two or more chips match all by default, with a Missing any toggle.
+- **Follow-up chips:** Overdue, Due today, Due this week (today plus 6 days), No follow-up set. Based on the earliest open task.
+- **Gaps on every row.** Each business shows a small "No address, phone" pill under its name so gaps are visible without filtering. Search also covers email and address now. New sort: Newest first.
+- Counts come from one aggregate query (`countGaps`) and respect visibility rules, so a salesperson only counts their own businesses.
