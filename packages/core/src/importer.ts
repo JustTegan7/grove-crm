@@ -221,6 +221,8 @@ export const importOptionsInput = z.object({
   stageMap: z.record(z.string(), z.string()).default({}),
   /** "Assigned to" value (lowercased) to member id, or "" for the default owner. */
   ownerMap: z.record(z.string(), z.string()).default({}),
+  /** Duplicates fill in fields that are empty on the business already in Grove (on unless false). Nothing is overwritten. */
+  fillDuplicates: z.boolean().optional(),
 });
 export type ImportOptions = z.infer<typeof importOptionsInput>;
 
@@ -252,10 +254,72 @@ export interface ImportRow {
   ownerId: string;
 }
 
+/** Fields a duplicate row may fill in when they are empty on the business already in Grove. */
+export const FILLABLE_FIELDS = ["niche", "contactName", "contactRole", "phone", "email", "website", "social", "address", "source", "siteUrl", "tier", "launchDate", "checkinDays"] as const;
+export type FillableField = (typeof FILLABLE_FIELDS)[number];
+export const FILL_LABELS: Record<FillableField | "notes", string> = {
+  niche: "Niche",
+  contactName: "Contact name",
+  contactRole: "Role",
+  phone: "Phone",
+  email: "Email",
+  website: "Website",
+  social: "Socials",
+  address: "Address",
+  source: "Source",
+  siteUrl: "Live site",
+  tier: "Plan",
+  launchDate: "Launch date",
+  checkinDays: "Check-in frequency",
+  notes: "Notes",
+};
+
+/** A business already in Grove. Only id, name and phone are needed to spot duplicates; the rest lets duplicates fill blanks. */
+export type ExistingContact = { id?: string; name: string; phone: string | null; notes?: string | null } & Partial<Record<FillableField, string | number | null>>;
+
+export interface ImportUpdate {
+  id: string;
+  name: string;
+  /** Only fields that were empty before. */
+  patch: Partial<Record<FillableField, string | number>>;
+  /** Text to add under the existing notes. */
+  addNotes: string[];
+  filled: string[];
+}
+
 export interface ImportPlan {
   create: ImportRow[];
-  duplicates: { line: number; name: string; reason: string }[];
+  /** Existing businesses that duplicates fill in. */
+  updates: ImportUpdate[];
+  duplicates: { line: number; name: string; reason: string; filled: string[] }[];
   errors: { line: number; error: string }[];
+}
+
+const isBlank = (v: unknown) => v == null || (typeof v === "string" && !v.trim());
+
+/**
+ * Copies values from a duplicate row into empty fields of the target. Never overwrites.
+ * Notes are added unless the target already contains that text. Returns the labels filled.
+ */
+export function fillBlanks(target: Record<string, unknown>, row: ImportRow, notesKey: "notes" | "addNotes"): string[] {
+  const filled: string[] = [];
+  for (const f of FILLABLE_FIELDS) {
+    const v = row[f];
+    if (!isBlank(v) && isBlank(target[f])) {
+      target[f] = v;
+      filled.push(FILL_LABELS[f]);
+    }
+  }
+  const note = row.notes?.trim();
+  if (note) {
+    const have = notesKey === "notes" ? String(target.notes ?? "") : [String(target.notes ?? ""), ...((target.addNotes as string[]) ?? [])].join("\n");
+    if (!have.includes(note)) {
+      if (notesKey === "notes") target.notes = [target.notes, note].filter(Boolean).join("\n").slice(0, 10000);
+      else target.addNotes = [...((target.addNotes as string[]) ?? []), note];
+      filled.push(FILL_LABELS.notes);
+    }
+  }
+  return filled;
 }
 
 const rowSchema = z.object({
@@ -283,7 +347,7 @@ export function planImport(args: {
   rows: Record<string, string>[];
   options: ImportOptions;
   stages: StageDef[];
-  existing: { name: string; phone: string | null }[];
+  existing: ExistingContact[];
   today: Ymd;
   /** Team member ids. When given, an ownerMap choice outside the team falls back to the default owner. */
   memberIds?: string[];
@@ -316,9 +380,19 @@ export function planImport(args: {
     return parts.map(([h, v]) => `${h}: ${v}`).join("\n");
   };
 
-  const names = new Set(existing.map((e) => normalizeName(e.name)));
-  const phones = new Set(existing.map((e) => normalizePhone(e.phone)).filter((p) => p.length >= 7));
-  const plan: ImportPlan = { create: [], duplicates: [], errors: [] };
+  // Where each name and phone already lives: an existing business (working copy) or a row created earlier in this file.
+  type Target = { kind: "existing"; rec: Record<string, unknown> & { id?: string; name: string } } | { kind: "file"; row: ImportRow };
+  const byName = new Map<string, Target>();
+  const byPhone = new Map<string, Target>();
+  for (const e of existing) {
+    const t: Target = { kind: "existing", rec: { ...e } };
+    const n = normalizeName(e.name);
+    if (!byName.has(n)) byName.set(n, t);
+    const ph = normalizePhone(e.phone);
+    if (ph.length >= 7 && !byPhone.has(ph)) byPhone.set(ph, t);
+  }
+  const updates = new Map<string, ImportUpdate>();
+  const plan: ImportPlan = { create: [], updates: [], duplicates: [], errors: [] };
 
   rows.forEach((r, i) => {
     const line = i + 2;
@@ -383,18 +457,7 @@ export function planImport(args: {
 
     const nameKey = normalizeName(v.name);
     const phoneKey = normalizePhone(v.phone);
-    if (names.has(nameKey)) {
-      plan.duplicates.push({ line, name: v.name, reason: "Same business name" });
-      return;
-    }
-    if (phoneKey.length >= 7 && phones.has(phoneKey)) {
-      plan.duplicates.push({ line, name: v.name, reason: "Same phone" });
-      return;
-    }
-    names.add(nameKey);
-    if (phoneKey.length >= 7) phones.add(phoneKey);
-
-    plan.create.push({
+    const row: ImportRow = {
       line,
       name: v.name,
       niche: v.niche,
@@ -416,8 +479,42 @@ export function planImport(args: {
       followUpOn,
       stageId,
       ownerId,
-    });
+    };
+
+    const byNameHit = byName.get(nameKey);
+    const hit = byNameHit ?? (phoneKey.length >= 7 ? byPhone.get(phoneKey) : undefined);
+    if (hit) {
+      let filled: string[] = [];
+      if (options.fillDuplicates !== false) {
+        if (hit.kind === "file") {
+          filled = fillBlanks(hit.row as unknown as Record<string, unknown>, row, "notes");
+        } else if (hit.rec.id) {
+          const id = hit.rec.id;
+          const u = updates.get(id) ?? { id, name: hit.rec.name, patch: {}, addNotes: [], filled: [] };
+          const before = new Set(FILLABLE_FIELDS.filter((f) => !isBlank(hit.rec[f])));
+          const work: Record<string, unknown> = { ...hit.rec, addNotes: u.addNotes };
+          filled = fillBlanks(work, row, "addNotes");
+          for (const f of FILLABLE_FIELDS) if (!before.has(f) && !isBlank(work[f])) {
+            u.patch[f] = work[f] as string | number;
+            hit.rec[f] = work[f];
+          }
+          u.addNotes = work.addNotes as string[];
+          u.filled = [...new Set([...u.filled, ...filled])];
+          if (filled.length) updates.set(id, u);
+        }
+        // A phone filled in on a business also counts for later rows.
+        const ph = normalizePhone(hit.kind === "file" ? hit.row.phone : (hit.rec.phone as string | null));
+        if (ph.length >= 7 && !byPhone.has(ph)) byPhone.set(ph, hit);
+      }
+      plan.duplicates.push({ line, name: v.name, reason: byNameHit ? "Same business name" : "Same phone", filled });
+      return;
+    }
+    const t: Target = { kind: "file", row };
+    byName.set(nameKey, t);
+    if (phoneKey.length >= 7) byPhone.set(phoneKey, t);
+    plan.create.push(row);
   });
+  plan.updates = [...updates.values()];
   return plan;
 }
 

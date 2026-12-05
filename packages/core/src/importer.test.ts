@@ -376,3 +376,43 @@ describe("address columns", () => {
     expect(plan.create[0].address).toBe("1 Main St, Everett, WA");
   });
 });
+
+describe("duplicates fill in blanks", () => {
+  const stage = { id: "00000000-0000-7000-8000-000000000001", key: "new", label: "New Lead", position: 0, color: "#000", group: "active", cadenceBehavior: "start", checkinDays: null, resurfaceDays: null, clearsTasks: false, isDefaultNew: true } as const;
+  const headers = ["Business", "Phone", "Email", "Address", "Notes"];
+  const options = { mapping: ["name", "phone", "email", "address", "notes"] as ("name" | "phone" | "email" | "address" | "notes")[], defaultOwnerId: "u1", defaultStageId: stage.id, stageMap: {}, ownerMap: {} };
+  const existing = [{ id: "c1", name: "Moon Dragon Games", phone: "425-555-0100", email: "owner@moon.com", address: null, notes: "Met at the shop" }];
+  const run = (rows: Record<string, string>[], fill?: boolean) =>
+    planImport({ headers, rows, options: { ...options, fillDuplicates: fill }, stages: [stage], existing, today: "2026-12-05" });
+
+  it("fills only empty fields on the existing business and adds new notes", () => {
+    const plan = run([{ Business: "moon dragon games", Phone: "", Email: "new@moon.com", Address: "123 Main St, Everett, WA", Notes: "Owner is Sam" }]);
+    expect(plan.create).toHaveLength(0);
+    expect(plan.updates).toEqual([{ id: "c1", name: "Moon Dragon Games", patch: { address: "123 Main St, Everett, WA" }, addNotes: ["Owner is Sam"], filled: ["Address", "Notes"] }]);
+    expect(plan.duplicates[0]).toMatchObject({ reason: "Same business name", filled: ["Address", "Notes"] });
+  });
+
+  it("matches by phone, skips notes already there, and does nothing when switched off", () => {
+    const byPhone = run([{ Business: "Moon Dragon", Phone: "(425) 555-0100", Email: "", Address: "9 Elm", Notes: "Met at the shop" }]);
+    expect(byPhone.updates[0]).toMatchObject({ patch: { address: "9 Elm" }, addNotes: [], filled: ["Address"] });
+    expect(run([{ Business: "Moon Dragon Games", Phone: "", Email: "", Address: "9 Elm", Notes: "" }], false).updates).toEqual([]);
+  });
+
+  it("a second duplicate does not refill what the first one filled", () => {
+    const plan = run([
+      { Business: "Moon Dragon Games", Phone: "", Email: "", Address: "First St", Notes: "" },
+      { Business: "Moon Dragon Games", Phone: "", Email: "", Address: "Second St", Notes: "" },
+    ]);
+    expect(plan.updates[0]!.patch).toEqual({ address: "First St" });
+    expect(plan.duplicates[1]!.filled).toEqual([]);
+  });
+
+  it("a repeat row in the same file fills the new row it repeats", () => {
+    const plan = run([
+      { Business: "Next Level", Phone: "", Email: "", Address: "", Notes: "" },
+      { Business: "Next Level", Phone: "425-555-0199", Email: "nl@games.com", Address: "", Notes: "" },
+    ]);
+    expect(plan.create).toHaveLength(1);
+    expect(plan.create[0]).toMatchObject({ phone: "425-555-0199", email: "nl@games.com" });
+  });
+});

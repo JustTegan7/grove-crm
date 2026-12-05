@@ -1,7 +1,7 @@
 import "server-only";
 import Papa from "papaparse";
 import { uuidv7 } from "uuidv7";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { activities, contacts, tasks } from "@grove/db";
 import {
   IMPORT_MAX_BYTES,
@@ -91,7 +91,24 @@ async function loadContext(ctx: Ctx, raw: unknown) {
     loadSteps(ctx.workspace.id),
     loadMembers(ctx.workspace.id),
     db()
-      .select({ name: contacts.name, phone: contacts.phone })
+      .select({
+        id: contacts.id,
+        name: contacts.name,
+        phone: contacts.phone,
+        notes: contacts.notes,
+        niche: contacts.niche,
+        contactName: contacts.contactName,
+        contactRole: contacts.contactRole,
+        email: contacts.email,
+        website: contacts.website,
+        social: contacts.social,
+        address: contacts.address,
+        source: contacts.source,
+        siteUrl: contacts.siteUrl,
+        tier: contacts.tier,
+        launchDate: contacts.launchDate,
+        checkinDays: contacts.checkinFrequencyDays,
+      })
       .from(contacts)
       .where(and(eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt))),
   ]);
@@ -159,7 +176,7 @@ export async function previewImport(ctx: Ctx, file: unknown, rawOptions: unknown
   const ownerName = (id: string) => c.members.find((m) => m.id === id)?.name ?? "";
   const followUps = plan.create.filter((r) => r.followUpOn && !c.stages.find((s) => s.id === r.stageId)?.clearsTasks).length;
   return {
-    counts: { create: plan.create.length, duplicates: plan.duplicates.length, errors: plan.errors.length, followUps },
+    counts: { create: plan.create.length, duplicates: plan.duplicates.length, filled: plan.updates.length, errors: plan.errors.length, followUps },
     sample: plan.create.slice(0, IMPORT_PREVIEW_ROWS).map((r) => ({
       line: r.line,
       name: r.name,
@@ -186,13 +203,13 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
   const parsed = await parseCsv(file);
   const c = await loadContext(ctx, rawOptions);
   const { plan } = buildPlan(ctx, parsed, c);
-  if (!plan.create.length) throw new ImportError("Nothing new to import.");
+  if (!plan.create.length && !plan.updates.length) throw new ImportError("Nothing new to import.");
 
   const d = db();
   const now = new Date();
   let created = 0;
 
-  for (const group of chunk(plan.create, BATCH)) {
+  for (const group of plan.create.length ? chunk(plan.create, BATCH) : []) {
     const contactRows: (typeof contacts.$inferInsert)[] = [];
     const taskRows: (typeof tasks.$inferInsert)[] = [];
     const activityRows: (typeof activities.$inferInsert)[] = [];
@@ -251,10 +268,31 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
     created += contactRows.length;
   }
 
+  // Duplicates that fill in blanks on businesses already in Grove. Only empty fields are written.
+  let filled = 0;
+  for (const group of chunk(plan.updates, BATCH)) {
+    const queries: unknown[] = [];
+    for (const u of group) {
+      const { checkinDays, ...rest } = u.patch;
+      const set: Partial<typeof contacts.$inferInsert> = { ...(rest as Partial<typeof contacts.$inferInsert>), updatedAt: now };
+      if (checkinDays != null) set.checkinFrequencyDays = Number(checkinDays);
+      if (u.addNotes.length) {
+        set.notes = sql`left(concat_ws(E'\n', nullif(${contacts.notes}, ''), ${u.addNotes.join("\n")}), 10000)` as unknown as string;
+      }
+      queries.push(d.update(contacts).set(set).where(and(eq(contacts.id, u.id), eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt))));
+      queries.push(d.insert(activities).values({ workspaceId: ctx.workspace.id, contactId: u.id, type: "system", body: `Import filled in: ${u.filled.join(", ")}`, actorId: ctx.userId }));
+    }
+    await d.batch(queries as unknown as Parameters<typeof d.batch>[0]);
+    filled += group.length;
+  }
+
+  const parts = [`Imported ${created} new ${created === 1 ? "business" : "businesses"}`];
+  if (filled) parts.push(`filled in missing info on ${filled} you already had`);
   return {
     created,
+    filled,
     duplicates: plan.duplicates.length,
     errors: plan.errors.length,
-    message: `Imported ${created} ${created === 1 ? "business" : "businesses"}.`,
+    message: `${parts.join(" and ")}.`,
   };
 }

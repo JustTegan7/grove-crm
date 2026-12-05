@@ -60,7 +60,7 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **The file is never stored.** It is parsed in memory on the server with papaparse for each step (analyze, dry run, import). Max 2 MB and 5000 rows. Server action body limit raised to 3 MB for this.
 - **Pure rules live in `packages/core/src/importer.ts`** (header guesses, value parsing, dedupe, starting tasks) with tests. The service loads data, calls core and writes.
 - **Sensitive columns are never read.** Headers that look like financing, credit, SSN, loan, bank or income data default to Skip, cannot be remapped in the UI, and core ignores them even if mapped.
-- **Duplicates**: same digits-only phone (7+ digits, US country code dropped) or same lowercased, trimmed business name, checked against existing contacts and earlier rows in the same file. Duplicates are skipped, never merged.
+- **Duplicates**: same digits-only phone (7+ digits, US country code dropped) or same lowercased, trimmed business name, checked against existing contacts and earlier rows in the same file. Duplicates are never created twice. Since Dec 2026 they fill in blanks by default (see Import fills in missing info).
 - **Created date**: the mapped column if it parses as a day (ISO, M/D/YY(YY), or month names), otherwise today. Future dates clamp to today. Stored as `created_at` at noon UTC so it stays on the same day in US time zones, and as `cadence_started_on`.
 - **Starting tasks reuse the engine.** `onCreate` takes an optional `startedOn` (Day 1). For any stage with cadence behavior `start` (not only the default-new stage, so an old "Reached Out" row is treated the same): if the lead is 14 or more days old it gets one decide task due today with the cadence off; otherwise the cadence starts from the created date with the next step no earlier than today. Every other stage gets the engine's normal entry behavior from today (client check-ins, recycle resurface, DNC clears).
 - **Stage values** in the CSV auto-match a workspace stage by label or key; anything unmatched uses the chosen default stage unless mapped by hand.
@@ -237,3 +237,10 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **Pins are Advanced Markers** (needs a Map ID: `NEXT_PUBLIC_GOOGLE_MAP_ID`, falls back to Google's `DEMO_MAP_ID`).
 - **Cost:** Dynamic Maps are free up to 10,000 loads a month, far above team use. The browser key is restricted to thegrovecms.com and to the Maps JavaScript API. Google Cloud needs a billing account on file.
 - Geocoding stays on the free Census and Nominatim lookups.
+
+## Import fills in missing info (Dec 2026)
+- **A duplicate row fills only empty fields** on the business already in Grove: niche, contact name, role, phone, email, website, socials, address, source, live site, plan, launch date, check-in frequency. Nothing already there is overwritten. Owner, stage, cadence and tasks are untouched.
+- **Notes are added** under the existing notes unless that exact text is already there.
+- **A repeat row in the same file** fills the new row it repeats, so the business is created once with everything.
+- On by default, with a switch on the preview step ("Fill in missing info on businesses already in Grove"). The preview shows how many businesses get info and, per duplicate row, what it adds. Each filled business logs "Import filled in: Email, Address".
+- Rules are pure in `planImport` (`plan.updates`, `fillBlanks`) with tests; the service writes updates in batches of 100 after creating new ones.

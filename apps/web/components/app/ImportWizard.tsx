@@ -15,6 +15,7 @@ import {
   SimpleGrid,
   Stack,
   Stepper,
+  Switch,
   Table,
   Text,
   ThemeIcon,
@@ -37,7 +38,7 @@ type Member = { id: string; name: string };
 
 type Analysis = { headers: string[]; mapping: ImportField[]; samples: string[][]; sensitive: string[]; rowCount: number };
 type Preview = {
-  counts: { create: number; duplicates: number; errors: number; followUps: number };
+  counts: { create: number; duplicates: number; filled: number; errors: number; followUps: number };
   sample: {
     line: number;
     name: string;
@@ -51,12 +52,12 @@ type Preview = {
     createdOn: string;
     followUpOn: string | null;
   }[];
-  duplicates: { line: number; name: string; reason: string }[];
+  duplicates: { line: number; name: string; reason: string; filled: string[] }[];
   errors: { line: number; error: string }[];
   stageValues: { value: string; stageId: string }[];
   ownerValues: { value: string; memberId: string }[];
 };
-type Done = { created: number; duplicates: number; errors: number; message: string };
+type Done = { created: number; filled: number; duplicates: number; errors: number; message: string };
 
 const FIELD = Object.fromEntries(IMPORT_FIELDS.map((f) => [f.key, f])) as Record<ImportField, (typeof IMPORT_FIELDS)[number]>;
 const DEFAULT = "__default";
@@ -82,6 +83,7 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
   const [ownerMap, setOwnerMap] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [done, setDone] = useState<Done | null>(null);
+  const [fillDupes, setFillDupes] = useState(true);
   const [error, setError] = useState("");
   const [step, setStep] = useState(0);
   const [pending, start] = useTransition();
@@ -95,7 +97,8 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
     if (extra) f.set("options", JSON.stringify(extra));
     return f;
   };
-  const options = (maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }) => ({
+  const options = (maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }, fill = fillDupes) => ({
+    fillDuplicates: fill,
     mapping,
     defaultOwnerId: ownerId,
     defaultStageId: stageId,
@@ -149,10 +152,10 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
     });
   }
 
-  function runPreview(maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }) {
+  function runPreview(maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }, fill?: boolean) {
     setError("");
     start(async () => {
-      const res = await previewImportAction(form(options(maps)));
+      const res = await previewImportAction(form(options(maps, fill)));
       if (!res.ok) return setError(res.error);
       setPreview(res.data);
       setStageMap(Object.fromEntries(res.data.stageValues.map((v) => [v.value.toLowerCase(), v.stageId])));
@@ -369,9 +372,10 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                 <Text size="sm" c="dimmed">Nothing is saved yet. Change anything below and the numbers update.</Text>
               </div>
 
-              <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
+              <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="sm">
                 <Stat label="Will create" value={preview.counts.create} />
-                <Stat label="Duplicates skipped" value={preview.counts.duplicates} />
+                <Stat label="Duplicates" value={preview.counts.duplicates} />
+                <Stat label="Will get missing info" value={preview.counts.filled} />
                 <Stat label="Rows with errors" value={preview.counts.errors} tone={preview.counts.errors ? "warn" : undefined} />
                 <Stat label="Follow-up reminders" value={preview.counts.followUps} />
               </SimpleGrid>
@@ -410,6 +414,19 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                 />
               )}
 
+              {preview.counts.duplicates > 0 && (
+                <Switch
+                  checked={fillDupes}
+                  disabled={pending}
+                  label="Fill in missing info on businesses already in Grove"
+                  description="Duplicates add only what is empty, like email, address or contact role, and add new notes. Nothing already there is changed."
+                  onChange={(e) => {
+                    const next = e.currentTarget.checked;
+                    setFillDupes(next);
+                    runPreview(undefined, next);
+                  }}
+                />
+              )}
               {(preview.errors.length > 0 || preview.duplicates.length > 0) && (
                 <Accordion variant="separated" radius="md">
                   {preview.errors.length > 0 && (
@@ -428,7 +445,11 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                       <Accordion.Control>Duplicates ({preview.counts.duplicates})</Accordion.Control>
                       <Accordion.Panel>
                         <Stack gap={4}>
-                          {preview.duplicates.map((d) => <Text key={d.line} size="sm" c="dimmed">Row {d.line}: {d.name} ({d.reason.toLowerCase()})</Text>)}
+                          {preview.duplicates.map((d) => (
+                            <Text key={d.line} size="sm" c="dimmed">
+                              Row {d.line}: {d.name} ({d.reason.toLowerCase()}){d.filled.length > 0 && <Text span c="teal" fw={600}> adds {d.filled.join(", ").toLowerCase()}</Text>}
+                            </Text>
+                          ))}
                           {preview.counts.duplicates > preview.duplicates.length && <Text size="xs" c="dimmed">Showing the first {preview.duplicates.length}.</Text>}
                         </Stack>
                       </Accordion.Panel>
@@ -484,8 +505,8 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
               {errorAlert}
               <Group justify="flex-end" gap="xs">
                 <Button variant="default" onClick={() => setStep(1)} disabled={pending}>Back to columns</Button>
-                <Button onClick={runImport} loading={pending} disabled={preview.counts.create === 0}>
-                  Import {plural(preview.counts.create, "business", "businesses")}
+                <Button onClick={runImport} loading={pending} disabled={preview.counts.create === 0 && preview.counts.filled === 0}>
+                  {preview.counts.create === 0 ? `Fill in ${plural(preview.counts.filled, "business", "businesses")}` : `Import ${plural(preview.counts.create, "business", "businesses")}`}
                 </Button>
               </Group>
             </Stack>
