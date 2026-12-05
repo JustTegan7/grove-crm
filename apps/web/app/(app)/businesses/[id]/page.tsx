@@ -5,6 +5,8 @@ import { getCtx } from "../../../../lib/services/ctx";
 import { getContact, NotFoundError } from "../../../../lib/services/contacts";
 import { loadMembers, loadStages, loadSteps } from "../../../../lib/services/workspace";
 import { ProfileActions, ProfileForm, LogBox } from "../../../../components/app/Profile";
+import { ContactAutoEmailSwitch } from "../../../../components/app/AutoEmail";
+import { workspaceAutoEmail } from "../../../../lib/services/autoEmail";
 import { TaskRow } from "../../../../components/app/TaskRow";
 import { ChannelIcon } from "../../../../components/app/Icons";
 import { FilesBox } from "../../../../components/app/FilesBox";
@@ -27,7 +29,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
     throw e;
   }
   const { contact: c, openTasks, history } = data;
-  const [stages, steps, members, files] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id)]);
+  const [stages, steps, members, files, autoOn] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id), workspaceAutoEmail(ctx)]);
   const stage = stages.find((s) => s.id === c.stageId);
   const nextStepId = openTasks.find((t) => t.kind === "followup")?.cadenceStepId;
   const owner = members.find((m) => m.id === c.ownerId);
@@ -59,6 +61,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
           today={ctx.today}
           canDelete={ctx.role !== "salesperson"}
         />
+        {autoOn != null && c.email && <ContactAutoEmailSwitch id={c.id} on={c.autoEmail} workspaceOn={autoOn} />}
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">

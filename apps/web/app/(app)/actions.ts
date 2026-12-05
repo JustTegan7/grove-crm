@@ -13,6 +13,7 @@ import * as invites from "../../lib/services/invites";
 import { safeMessage } from "../../lib/safe-error";
 import * as settings from "../../lib/services/settings";
 import * as cadence from "../../lib/services/cadence";
+import * as autoEmail from "../../lib/services/autoEmail";
 
 // Thin wrappers: build ctx, call a service, refresh the pages.
 export type ActionResult = { ok: true; message: string; id?: string; undo?: string } | { ok: false; error: string };
@@ -111,4 +112,13 @@ export async function saveCadenceAction(input: { steps: { day: number; channel: 
 }
 export async function saveStageTimingAction(input: { stages: { id: string; checkinDays?: number; resurfaceDays?: number }[] }) {
   return run((ctx) => cadence.saveStageTiming(ctx, input));
+}
+export async function setWorkspaceAutoEmailAction(on: boolean) {
+  return run((ctx) => autoEmail.setWorkspaceAutoEmail(ctx, { on }));
+}
+export async function setContactAutoEmailAction(id: string, on: boolean) {
+  return run((ctx) => autoEmail.setContactAutoEmail(ctx, { id, on }));
+}
+export async function disconnectGoogleAction() {
+  return run((ctx) => autoEmail.disconnectGoogle(ctx));
 }

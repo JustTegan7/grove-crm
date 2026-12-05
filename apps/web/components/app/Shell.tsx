@@ -10,7 +10,7 @@ import { GroveLogo, GroveMark } from "../Logo";
 import { BottomTabs, SideNav, WORKSPACE_ITEMS, WorkspaceNav } from "./Nav";
 import { NewLeadDialog, ReminderDialog, type MemberOpt } from "./Dialogs";
 import { CommandPalette, type PaletteBiz } from "./CommandPalette";
-import { IconBell, IconLogout, IconPlus, IconSun } from "./Icons";
+import { IconBell, IconLogout, IconMail, IconPlus, IconSun } from "./Icons";
 
 function ThemeToggle({ onToggle }: { onToggle: () => void }) {
   return (
@@ -120,6 +120,7 @@ export function Shell({
                 </>
               )}
               <Menu.Divider />
+              <Menu.Item component={Link} href="/email" leftSection={<IconMail />}>Email sending</Menu.Item>
               <Menu.Item leftSection={<IconSun />} onClick={toggleTheme}>Switch light or dark</Menu.Item>
               <Menu.Item leftSection={<IconLogout />} onClick={signOut}>Sign out</Menu.Item>
             </Menu.Dropdown>
