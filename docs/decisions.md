@@ -244,3 +244,4 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **A repeat row in the same file** fills the new row it repeats, so the business is created once with everything.
 - On by default, with a switch on the preview step ("Fill in missing info on businesses already in Grove"). The preview shows how many businesses get info and, per duplicate row, what it adds. Each filled business logs "Import filled in: Email, Address".
 - Rules are pure in `planImport` (`plan.updates`, `fillBlanks`) with tests; the service writes updates in batches of 100 after creating new ones.
+- **If Google refuses the key** (wrong key, billing, site not allowed), `window.gm_authFailure` swaps in the OpenStreetMap map in the same spot instead of crashing the page, and logs which variable to check. Google marker calls are guarded for the same reason.
