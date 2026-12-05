@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { after } from "next/server";
+import { listNewReplies, maybeCheckMyReplies } from "../../../lib/services/replies";
 import { addDays } from "@grove/core";
 import { canSeeAll, getCtx } from "../../../lib/services/ctx";
 import { listOpenTasks } from "../../../lib/services/tasks";
@@ -21,12 +23,15 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const { who } = await searchParams;
   const everyone = canSeeAll(ctx);
   const mine = !everyone || who !== "all";
-  const [open, members, stages, counts, templates] = await Promise.all([
+  // Look for new lead replies after the page is sent, so Today never waits on Gmail.
+  after(() => maybeCheckMyReplies(ctx));
+  const [open, members, stages, counts, templates, newReplies] = await Promise.all([
     listOpenTasks(ctx, { mine, until: addDays(ctx.today, 7) }),
     loadMembers(ctx.workspace.id),
     loadStages(ctx.workspace.id),
     stageCounts(ctx),
     listMessageTemplates(ctx),
+    listNewReplies(ctx, mine),
   ]);
   const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   const views = open.map((t) => toTaskView(t, members, source));
@@ -56,6 +61,25 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             </Link>
           </div>}
         </div>
+
+        {newReplies.length > 0 && (
+          <section className="card mt-6 border-primary p-4" aria-labelledby="h-replies">
+            <h2 id="h-replies" className="font-bold">
+              {newReplies.length} new {newReplies.length === 1 ? "reply" : "replies"}
+            </h2>
+            <ul className="mt-2 divide-y divide-line">
+              {newReplies.map((r) => (
+                <li key={r.id}>
+                  <Link href={`/businesses/${r.contactId}#replies`} className="block py-2 hover:underline">
+                    <span className="font-semibold">{r.business}</span>
+                    <span className="text-muted"> · {r.subject ?? "No subject"}</span>
+                    <span className="block truncate text-sm text-muted">{r.body.replace(/\s+/g, " ").slice(0, 140)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {overdue.length + dueToday.length === 0 ? (
           <div className="card mt-8 p-10 text-center">

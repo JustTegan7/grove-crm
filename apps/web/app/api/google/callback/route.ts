@@ -17,8 +17,8 @@ export async function GET(request: Request) {
   const code = url.searchParams.get("code");
   if (!code) return back("cancelled");
   try {
-    const { refreshToken, email } = await exchangeCode(code);
-    await saveGoogleConnection(ctx.userId, email, refreshToken);
+    const { refreshToken, email, canRead } = await exchangeCode(code);
+    await saveGoogleConnection(ctx.userId, email, refreshToken, canRead);
     return back("connected");
   } catch (e) {
     console.error("Google connect failed", e);

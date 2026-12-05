@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getCtx } from "../../../lib/services/ctx";
 import { autoEmailQueueSize, getEmailSettings } from "../../../lib/services/autoEmail";
-import { AutoEmailSwitch, DisconnectGoogle, FooterEditor } from "../../../components/app/AutoEmail";
+import { AutoEmailSwitch, CheckRepliesButton, DisconnectGoogle, FooterEditor } from "../../../components/app/AutoEmail";
 
 export const metadata: Metadata = { title: "Email sending" };
 
@@ -40,15 +40,21 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
             {s.mine ? (
               <>
                 <p className="text-sm">Sending as <span className="font-semibold">{s.mine.email}</span>. Emails show in your Gmail Sent folder and replies come to your inbox.</p>
+                {s.mine.canRead ? (
+                  <p className="text-sm text-muted">Grove checks this inbox for emails from your businesses about every 10 minutes while you use it, and each morning. A reply stops that lead&apos;s follow-ups and shows on its page.</p>
+                ) : (
+                  <p className="text-sm text-[var(--overdue)]">Reconnect Google to turn on reply detection. Grove now reads emails from your businesses so it can stop follow-ups when they reply.</p>
+                )}
                 {s.mine.lastError && <p className="text-sm text-[var(--overdue)]">{s.mine.lastError}</p>}
                 <div className="flex flex-wrap gap-2">
-                  {s.mine.lastError && <a href="/api/google/connect" className="btn btn-primary btn-sm">Reconnect Google</a>}
+                  {(s.mine.lastError || !s.mine.canRead) && <a href="/api/google/connect" className="btn btn-primary btn-sm">Reconnect Google</a>}
+                  {s.mine.canRead && !s.mine.lastError && <CheckRepliesButton />}
                   <DisconnectGoogle />
                 </div>
               </>
             ) : (
               <>
-                <p className="text-sm text-muted">Connect the Google account you send business email from. Grove can only send, it cannot read your inbox.</p>
+                <p className="text-sm text-muted">Connect the Google account you send business email from. Grove sends your follow-ups and only looks at emails from your businesses to spot replies.</p>
                 <a href="/api/google/connect" className="btn btn-primary btn-sm w-fit">Connect Google</a>
               </>
             )}
@@ -83,7 +89,7 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
         <ul className="list-disc space-y-1 pl-5">
           <li>Runs once each morning. It sends email steps due today, or up to 2 days late, so turning it on never sends a backlog.</li>
           <li>Each sent email is logged on the business and the next step is scheduled, just like pressing Done.</li>
-          <li>Press They replied on a business to stop its cadence. Grove does not read replies.</li>
+          <li>When a business emails you back, Grove stops its follow-ups, moves it to the reply stage and shows the email on its page and on Today. Grove only looks at emails sent from your businesses&apos; addresses.</li>
           <li>Any business can be switched to manual on its page. Steps with no email template, no address, or no connected owner stay as tasks.</li>
           <li>Up to 100 automatic emails per person per day.</li>
         </ul>

@@ -1,8 +1,8 @@
 import "server-only";
 
-// Google sign-in for sending mail as the person (gmail.send only, Grove cannot read the inbox).
+// Google sign-in for sending mail as the person, and reading mail from leads to spot replies.
 // Needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vercel. Redirect URI: <site>/api/google/callback
-export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/gmail.send"];
+export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"];
 
 export function googleEnabled() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GROVE_TOKEN_KEY);
@@ -59,7 +59,7 @@ export async function exchangeCode(code: string) {
   // The id_token comes straight from Google's token endpoint over TLS, so reading its payload is safe.
   const payload = JSON.parse(Buffer.from((t.id_token ?? "").split(".")[1] ?? "", "base64url").toString("utf8") || "{}") as { email?: string };
   if (!payload.email) throw new GoogleError("no_email");
-  return { refreshToken: t.refresh_token, email: payload.email.toLowerCase() };
+  return { refreshToken: t.refresh_token, email: payload.email.toLowerCase(), canRead: (t.scope ?? "").includes("gmail.readonly") };
 }
 
 export async function accessToken(refreshToken: string) {
@@ -94,4 +94,50 @@ export async function sendGmail(token: string, msg: { fromName: string; fromEmai
   const json = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string; status?: string } };
   if (!res.ok) throw new GoogleError(json.error?.status ?? `HTTP ${res.status}`, json.error?.message);
   return json.id ?? "";
+}
+
+async function gmailGet<T>(token: string, path: string): Promise<T> {
+  const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string } };
+  if (!res.ok) throw new GoogleError(json.error?.status ?? `HTTP ${res.status}`, json.error?.message);
+  return json;
+}
+
+/** Ids of messages matching a Gmail search, newest first. */
+export async function searchMessages(token: string, q: string, max = 50): Promise<string[]> {
+  const r = await gmailGet<{ messages?: { id: string }[] }>(token, `messages?q=${encodeURIComponent(q)}&maxResults=${max}`);
+  return (r.messages ?? []).map((m) => m.id);
+}
+
+type Part = { mimeType?: string; body?: { data?: string }; parts?: Part[] };
+
+function findPart(p: Part, type: string): string | null {
+  if (p.mimeType === type && p.body?.data) return Buffer.from(p.body.data, "base64url").toString("utf8");
+  for (const c of p.parts ?? []) {
+    const hit = findPart(c, type);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+const htmlToText = (html: string) =>
+  html
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>(?!\n)/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h\d)>/gi, "\n")
+    .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&quot;/g, '"');
+
+/** One message's sender, subject, time and plain text. */
+export async function readMessage(token: string, id: string) {
+  const m = await gmailGet<{ id: string; threadId: string; internalDate: string; snippet?: string; payload: Part & { headers?: { name: string; value: string }[] } }>(token, `messages/${id}?format=full`);
+  const header = (n: string) => m.payload.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? null;
+  const text = findPart(m.payload, "text/plain") ?? (findPart(m.payload, "text/html") ? htmlToText(findPart(m.payload, "text/html")!) : (m.snippet ?? ""));
+  return { id: m.id, threadId: m.threadId, from: header("from"), subject: header("subject"), receivedAt: new Date(Number(m.internalDate)), text };
 }

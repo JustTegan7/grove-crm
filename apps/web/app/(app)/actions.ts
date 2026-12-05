@@ -14,6 +14,7 @@ import { safeMessage } from "../../lib/safe-error";
 import * as settings from "../../lib/services/settings";
 import * as cadence from "../../lib/services/cadence";
 import * as autoEmail from "../../lib/services/autoEmail";
+import * as replies from "../../lib/services/replies";
 
 // Thin wrappers: build ctx, call a service, refresh the pages.
 export type ActionResult = { ok: true; message: string; id?: string; undo?: string } | { ok: false; error: string };
@@ -124,4 +125,7 @@ export async function saveEmailFooterAction(f: FormData) {
 }
 export async function disconnectGoogleAction() {
   return run((ctx) => autoEmail.disconnectGoogle(ctx));
+}
+export async function checkRepliesNowAction() {
+  return run((ctx) => replies.checkMyRepliesNow(ctx));
 }
