@@ -14,10 +14,14 @@ export default async function BusinessesPage({ searchParams }: { searchParams: P
   const stageId = sp.stage && stages.some((s) => s.id === sp.stage) ? sp.stage : undefined;
   const sort = sp.sort === "name" ? "name" : "next";
   const rows = await listContacts(ctx, { q: sp.q?.slice(0, 100), stageId, sort });
+  const canImport = ctx.role === "owner" || ctx.role === "manager";
 
   return (
     <div>
-      <h1 className="text-3xl font-bold">Businesses</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-3xl font-bold">Businesses</h1>
+        {canImport && <Link href="/import" className="btn btn-soft btn-sm">Import from CSV</Link>}
+      </div>
       <form className="mt-4 flex flex-wrap gap-2" role="search">
         <label htmlFor="q" className="sr-only">Search</label>
         <input id="q" name="q" defaultValue={sp.q} placeholder="Search name, niche, contact, phone" className="input min-w-0 flex-1 sm:max-w-sm" />
@@ -35,7 +39,20 @@ export default async function BusinessesPage({ searchParams }: { searchParams: P
       </form>
 
       {rows.length === 0 ? (
-        <p className="card mt-6 p-10 text-center text-muted">{sp.q || stageId ? "No businesses match that." : "No businesses yet. Press New lead to add your first one."}</p>
+        <div className="card mt-6 p-10 text-center text-muted">
+          {sp.q || stageId ? (
+            <p>No businesses match that.</p>
+          ) : (
+            <>
+              <p>No businesses yet. Press New lead to add your first one.</p>
+              {canImport && (
+                <p className="mt-3">
+                  Already tracking leads in a spreadsheet? <Link href="/import" className="font-semibold text-fg underline">Import them from a CSV</Link>.
+                </p>
+              )}
+            </>
+          )}
+        </div>
       ) : (
         <div className="card mt-6 overflow-hidden">
           <table className="w-full text-left text-sm">

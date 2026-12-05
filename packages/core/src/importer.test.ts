@@ -11,7 +11,14 @@ import {
   parseTier,
   planImport,
   distinctStageValues,
+  distinctValues,
   chunk,
+  guessMember,
+  parseCheckinDays,
+  FOLLOW_UP_TITLE,
+  IMPORT_FIELDS,
+  MULTI_FIELDS,
+  importTemplateCsv,
   type ImportOptions,
 } from "./importer";
 import { agencyTemplate, type IndustryTemplate } from "./templates";
@@ -120,6 +127,7 @@ describe("planImport", () => {
     defaultOwnerId: "u1",
     defaultStageId: byKey("new_lead").id,
     stageMap: { client: byKey("client").id, hot: "" },
+    ownerMap: {},
   };
   const row = (b: string, p = "", extra: Partial<Record<string, string>> = {}) => ({ Business: b, Phone: p, Email: "", Status: "", Added: "", Launch: "", Tier: "", "Credit score": "720", ...extra });
 
@@ -221,5 +229,131 @@ describe("importStartEffects", () => {
 
     const signed = importStartEffects({ contact: contact(other.byKey("won").id), stage: other.byKey("won"), steps: other.steps, createdOn: "2026-01-01", today: TODAY });
     expect(signed.createTasks).toEqual([expect.objectContaining({ kind: "client", dueDate: "2026-12-16" })]);
+  });
+});
+
+describe("more import fields", () => {
+  it("lists every field once with a group and a hint", () => {
+    const keys = IMPORT_FIELDS.map((f) => f.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const f of IMPORT_FIELDS) expect(f.hint.length, f.key).toBeGreaterThan(0);
+    expect([...MULTI_FIELDS].sort()).toEqual(["contactName", "notes"]);
+  });
+
+  it("guesses the new columns without stealing the old ones", () => {
+    expect(guessMapping(["Company", "Owner", "Assigned to", "Last contacted", "Next follow up", "Check-in frequency", "Notes", "Comments"])).toEqual([
+      "name", "contactName", "owner", "lastContacted", "followUp", "checkinDays", "notes", "notes",
+    ]);
+    expect(guessField("Last contact")).toBe("lastContacted");
+    expect(guessField("Follow up notes")).toBe("notes");
+    expect(guessField("Sales rep")).toBe("owner");
+    expect(guessField("Lead owner")).toBe("owner");
+  });
+
+  it("reads check-in frequencies", () => {
+    expect(parseCheckinDays("Monthly")).toBe(30);
+    expect(parseCheckinDays("every other month")).toBe(60);
+    expect(parseCheckinDays("Bi-monthly")).toBe(60);
+    expect(parseCheckinDays("quarterly")).toBe(90);
+    expect(parseCheckinDays("every 2 weeks")).toBe(14);
+    expect(parseCheckinDays("45")).toBe(45);
+    expect(parseCheckinDays("6 weeks")).toBe(42);
+    expect(parseCheckinDays("2 months")).toBe(60);
+    expect(parseCheckinDays("3")).toBeNull();
+    expect(parseCheckinDays("whenever")).toBeNull();
+    expect(parseCheckinDays("")).toBeNull();
+  });
+
+  it("matches teammates by email, full name, then a unique first name", () => {
+    const team = [
+      { id: "t", name: "Tegan Rogers", email: "tegan@example.com" },
+      { id: "c", name: "Canyon Smith", email: "canyon@example.com" },
+      { id: "k1", name: "Karl A", email: null },
+      { id: "k2", name: "Karl B", email: null },
+    ];
+    expect(guessMember("TEGAN@example.com", team)).toBe("t");
+    expect(guessMember("canyon smith", team)).toBe("c");
+    expect(guessMember("Canyon", team)).toBe("c");
+    expect(guessMember("Karl", team)).toBe(""); // two Karls, so ask
+    expect(guessMember("Nobody", team)).toBe("");
+    expect(distinctValues([{ A: "Tegan" }, { A: "tegan" }, { A: "Canyon" }], "A")).toEqual(["Tegan", "Canyon"]);
+  });
+
+  it("fills owner, check-ins, last contacted, follow-up and combined notes", () => {
+    const headers = ["Business", "Rep", "Check-ins", "Last contacted", "Next follow-up", "Notes", "Comments"];
+    const plan = planImport({
+      headers,
+      options: {
+        mapping: ["name", "owner", "checkinDays", "lastContacted", "followUp", "notes", "notes"],
+        defaultOwnerId: "u1",
+        defaultStageId: byKey("new_lead").id,
+        stageMap: {},
+        ownerMap: { canyon: "u2", ghost: "not-on-team" },
+      },
+      stages,
+      today: TODAY,
+      existing: [],
+      memberIds: ["u1", "u2"],
+      rows: [
+        { Business: "A", Rep: "Canyon", "Check-ins": "monthly", "Last contacted": "10/20/2026", "Next follow-up": "11/10/2026", Notes: "Nice owner", Comments: "Wants a menu page" },
+        { Business: "B", Rep: "Ghost", "Check-ins": "whenever", "Last contacted": "12/30/2026", "Next follow-up": "10/01/2026", Notes: "", Comments: "" },
+        { Business: "C", Rep: "", "Check-ins": "", "Last contacted": "a while ago", "Next follow-up": "after the holidays", Notes: "", Comments: "Only comment" },
+      ],
+    });
+    const [a, b, c] = plan.create;
+    expect(a).toMatchObject({ ownerId: "u2", checkinDays: 30, lastContactedOn: "2026-10-20", followUpOn: "2026-11-10", notes: "Notes: Nice owner\nComments: Wants a menu page" });
+    // Not on the team falls back to the default; future last contacted and past follow-up clamp to today.
+    expect(b).toMatchObject({ ownerId: "u1", checkinDays: null, lastContactedOn: TODAY, followUpOn: TODAY, notes: "Check-ins from import: whenever" });
+    // Unreadable dates are kept in notes, not lost.
+    expect(c).toMatchObject({ lastContactedOn: null, followUpOn: null });
+    expect(c.notes).toBe("Comments: Only comment\nLast contacted from import: a while ago\nFollow-up from import: after the holidays");
+  });
+
+  it("adds one follow-up reminder on the given day", () => {
+    const fx = importStartEffects({ contact: contact(byKey("contacted").id), stage: byKey("contacted"), steps, createdOn: TODAY, today: TODAY, followUpOn: "2026-11-10" });
+    expect(fx.createTasks.filter((t) => t.title === FOLLOW_UP_TITLE)).toEqual([
+      { kind: "manual", channel: null, title: FOLLOW_UP_TITLE, dueDate: "2026-11-10", cadenceStepId: null, ownerId: "u1" },
+    ]);
+    const dnc = importStartEffects({ contact: contact(byKey("dnc").id), stage: byKey("dnc"), steps, createdOn: TODAY, today: TODAY, followUpOn: "2026-11-10" });
+    expect(dnc.createTasks).toHaveLength(0);
+  });
+});
+
+describe("template", () => {
+  it("has every field, and its headers map straight back to those fields", () => {
+    const [header, example] = importTemplateCsv().trim().split("\r\n");
+    const labels = header.split(",");
+    const keys = IMPORT_FIELDS.filter((f) => f.key !== "skip").map((f) => f.key);
+    expect(labels).toHaveLength(keys.length);
+    expect(guessMapping(labels)).toEqual(keys);
+    expect(example.startsWith("Sample Coffee Co,")).toBe(true);
+  });
+});
+
+describe("contact name and role columns", () => {
+  it("guesses common contact and role headers", () => {
+    for (const h of ["Contact Name", "Owner Name", "Decision Maker", "DM", "Contact Person", "Full Name", "Point of Contact"]) {
+      expect(guessField(h), h).toBe("contactName");
+    }
+    for (const h of ["Role", "Title", "Job Title", "Contact Role", "Position", "Contact Title"]) {
+      expect(guessField(h), h).toBe("contactRole");
+    }
+  });
+
+  it("treats a second Name column as the contact and joins First and Last name", () => {
+    expect(guessMapping(["Business", "Name", "Role"])).toEqual(["name", "contactName", "contactRole"]);
+    expect(guessMapping(["Business Name", "First Name", "Last Name", "Title"])).toEqual(["name", "contactName", "contactName", "contactRole"]);
+  });
+
+  it("imports the joined contact name and the role", () => {
+    const plan = planImport({
+      headers: ["Business Name", "First Name", "Last Name", "Title"],
+      rows: [{ "Business Name": "Moon Dragon Games", "First Name": "Sam", "Last Name": "Lee", Title: "Owner" }],
+      options: { mapping: ["name", "contactName", "contactName", "contactRole"], defaultOwnerId: "u1", defaultStageId: stages[0].id, stageMap: {} } as ImportOptions,
+      stages,
+      existing: [],
+      today: "2026-12-04",
+    });
+    expect(plan.create[0]).toMatchObject({ contactName: "Sam Lee", contactRole: "Owner" });
   });
 });

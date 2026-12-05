@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Figtree } from "next/font/google";
+import { ColorSchemeScript, mantineHtmlProps } from "@mantine/core";
 import "./globals.css";
+import { Providers } from "../components/Providers";
+import { THEME_KEY } from "../lib/theme-key";
 import { baseMetadata } from "../lib/seo";
 
 const display = Bricolage_Grotesque({ variable: "--font-bricolage", subsets: ["latin"], display: "swap" });
@@ -15,15 +18,18 @@ export const viewport: Viewport = {
 };
 
 // Applies a saved light/dark choice before paint, so there is no flash.
-const themeScript = `try{var t=localStorage.getItem("grove-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
+const themeScript = `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable} h-full`} suppressHydrationWarning>
+    <html lang="en" {...mantineHtmlProps} className={`${display.variable} ${body.variable} h-full`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <ColorSchemeScript defaultColorScheme="auto" localStorageKey={THEME_KEY} />
       </head>
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }

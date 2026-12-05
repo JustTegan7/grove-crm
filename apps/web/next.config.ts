@@ -15,7 +15,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   transpilePackages: ["@grove/core", "@grove/db", "@grove/brand"],
   // CSV import (2 MB) and file uploads (4 MB) go through server actions (default limit is 1 MB).
-  experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
+  experimental: {
+    serverActions: { bodySizeLimit: "4.5mb" },
+    // Tree shakes Mantine so each page only ships the components it uses.
+    optimizePackageImports: ["@mantine/core", "@mantine/hooks", "@mantine/dropzone"],
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

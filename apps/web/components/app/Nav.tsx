@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconBiz, IconPipeline, IconPlus, IconTasks, IconToday } from "./Icons";
+import { NavLink } from "@mantine/core";
+import { IconBiz, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
 
 const ITEMS = [
   { href: "/today", label: "Today", Icon: IconToday },
@@ -15,30 +16,63 @@ export function SideNav({ badge }: { badge: number }) {
   const path = usePathname();
   return (
     <nav aria-label="App" className="space-y-1">
-      {ITEMS.map(({ href, label, Icon }) => {
-        const on = path === href || path.startsWith(href + "/");
-        return (
-          <Link
-            key={href}
-            href={href}
-            aria-current={on ? "page" : undefined}
-            className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold ${on ? "bg-surface-2 text-fg" : "text-muted hover:bg-surface-2 hover:text-fg"}`}
-          >
-            <Icon />
-            <span className="flex-1">{label}</span>
-            {href === "/today" && badge > 0 && <span className="pill bg-accent text-accent-fg">{badge}</span>}
-          </Link>
-        );
-      })}
+      {ITEMS.map(({ href, label, Icon }) => (
+        <NavLink
+          key={href}
+          component={Link}
+          href={href}
+          label={label}
+          leftSection={<Icon />}
+          rightSection={href === "/today" && badge > 0 ? <span className="pill bg-accent text-accent-fg">{badge}</span> : null}
+          active={isOn(path, href)}
+          aria-current={isOn(path, href) ? "page" : undefined}
+          variant="light"
+          fw={600}
+          style={{ borderRadius: "var(--radius-sm)" }}
+        />
+      ))}
     </nav>
   );
 }
+
+/** Setup pages for owners and managers, shown as a labeled section so they are easy to find. */
+export const WORKSPACE_ITEMS = [
+  { href: "/import", label: "Import from CSV", description: "Bring in a spreadsheet", Icon: IconUpload },
+  { href: "/templates", label: "Message templates", description: "Texts and emails", Icon: IconTemplate },
+  { href: "/team", label: "Team and waitlist", description: "People and visibility", Icon: IconTeam },
+];
+
+export function WorkspaceNav() {
+  const path = usePathname();
+  return (
+    <nav aria-label="Workspace" className="mt-6 space-y-1">
+      <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted">Workspace</p>
+      {WORKSPACE_ITEMS.map(({ href, label, description, Icon }) => (
+        <NavLink
+          key={href}
+          component={Link}
+          href={href}
+          label={label}
+          description={description}
+          leftSection={<Icon />}
+          active={isOn(path, href)}
+          aria-current={isOn(path, href) ? "page" : undefined}
+          variant="light"
+          fw={600}
+          style={{ borderRadius: "var(--radius-sm)" }}
+        />
+      ))}
+    </nav>
+  );
+}
+
+const isOn = (path: string, href: string) => path === href || path.startsWith(href + "/");
 
 export function BottomTabs({ badge, onAdd }: { badge: number; onAdd: () => void }) {
   const path = usePathname();
   const tab = (i: number) => {
     const { href, label, Icon } = ITEMS[i];
-    const on = path === href || path.startsWith(href + "/");
+    const on = isOn(path, href);
     return (
       <Link key={href} href={href} aria-current={on ? "page" : undefined} className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${on ? "text-fg" : "text-muted"}`}>
         <Icon />

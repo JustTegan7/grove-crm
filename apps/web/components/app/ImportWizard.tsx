@@ -1,22 +1,76 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
-import { IMPORT_FIELDS, IMPORT_MAX_BYTES, type ImportField } from "@grove/core";
+import { useMemo, useState, useTransition } from "react";
+import {
+  Accordion,
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  Paper,
+  ScrollArea,
+  Select,
+  SimpleGrid,
+  Stack,
+  Stepper,
+  Table,
+  Text,
+  ThemeIcon,
+  Title,
+} from "@mantine/core";
+import { Dropzone } from "@mantine/dropzone";
+import {
+  IMPORT_FIELDS,
+  IMPORT_FIELD_GROUPS,
+  IMPORT_MAX_BYTES,
+  MULTI_FIELDS,
+  importTemplateCsv,
+  type ImportField,
+} from "@grove/core";
 import { analyzeImportAction, importContactsAction, previewImportAction } from "../../app/(app)/import/actions";
+import { IconCheck, IconDownload, IconFile, IconUpload, IconX } from "./Icons";
 
 type Opt = { id: string; label: string; isDefaultNew?: boolean };
 type Member = { id: string; name: string };
 
-type Analysis = { headers: string[]; mapping: ImportField[]; sensitive: string[]; rowCount: number };
+type Analysis = { headers: string[]; mapping: ImportField[]; samples: string[][]; sensitive: string[]; rowCount: number };
 type Preview = {
-  counts: { create: number; duplicates: number; errors: number };
-  sample: { line: number; name: string; contactName: string | null; phone: string | null; email: string | null; stage: string; owner: string; createdOn: string }[];
+  counts: { create: number; duplicates: number; errors: number; followUps: number };
+  sample: {
+    line: number;
+    name: string;
+    contactName: string | null;
+    contactRole: string | null;
+    phone: string | null;
+    email: string | null;
+    stage: string;
+    owner: string;
+    tier: string | null;
+    createdOn: string;
+    followUpOn: string | null;
+  }[];
   duplicates: { line: number; name: string; reason: string }[];
   errors: { line: number; error: string }[];
   stageValues: { value: string; stageId: string }[];
+  ownerValues: { value: string; memberId: string }[];
 };
 type Done = { created: number; duplicates: number; errors: number; message: string };
+
+const FIELD = Object.fromEntries(IMPORT_FIELDS.map((f) => [f.key, f])) as Record<ImportField, (typeof IMPORT_FIELDS)[number]>;
+const DEFAULT = "__default";
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Downloads a blank sheet with every Grove column, made in the browser. */
+function downloadTemplate() {
+  const url = URL.createObjectURL(new Blob([importTemplateCsv()], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "grove-import-template.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export function ImportWizard({ meId, stages, members }: { meId: string; stages: Opt[]; members: Member[] }) {
   const [file, setFile] = useState<File | null>(null);
@@ -25,10 +79,15 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
   const [ownerId, setOwnerId] = useState(meId);
   const [stageId, setStageId] = useState(stages.find((s) => s.isDefaultNew)?.id ?? stages[0]?.id ?? "");
   const [stageMap, setStageMap] = useState<Record<string, string>>({});
+  const [ownerMap, setOwnerMap] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [error, setError] = useState("");
+  const [step, setStep] = useState(0);
   const [pending, start] = useTransition();
+
+  const stageOptions = stages.map((s) => ({ value: s.id, label: s.label }));
+  const memberOptions = members.map((m) => ({ value: m.id, label: m.name }));
 
   const form = (extra?: object) => {
     const f = new FormData();
@@ -36,22 +95,30 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
     if (extra) f.set("options", JSON.stringify(extra));
     return f;
   };
-  const options = () => ({ mapping, defaultOwnerId: ownerId, defaultStageId: stageId, stageMap });
+  const options = (maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }) => ({
+    mapping,
+    defaultOwnerId: ownerId,
+    defaultStageId: stageId,
+    stageMap: maps?.stageMap ?? stageMap,
+    ownerMap: maps?.ownerMap ?? ownerMap,
+  });
 
   function reset() {
     setFile(null);
     setAnalysis(null);
     setMapping([]);
     setStageMap({});
+    setOwnerMap({});
     setPreview(null);
     setDone(null);
     setError("");
+    setStep(0);
   }
 
   function pick(f: File | null) {
     reset();
     if (!f) return;
-    if (!f.name.toLowerCase().endsWith(".csv")) return setError("That is not a .csv file.");
+    if (!f.name.toLowerCase().endsWith(".csv")) return setError("That is not a .csv file. In Google Sheets use File, Download, Comma separated values (.csv).");
     if (f.size > IMPORT_MAX_BYTES) return setError("That file is over 2 MB. Split it into smaller files.");
     setFile(f);
     const fd = new FormData();
@@ -61,22 +128,36 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
       if (!res.ok) return setError(res.error);
       setAnalysis(res.data);
       setMapping(res.data.mapping);
+      setStep(1);
     });
   }
 
+  /** Any change to the matching throws away the dry run, so the review always matches the choices. */
   function change(fn: () => void) {
     fn();
     setPreview(null);
     setError("");
   }
 
-  function runPreview(map = stageMap) {
+  function setColumn(i: number, v: ImportField) {
+    change(() => {
+      const prev = mapping[i];
+      // A single-use field moves to the new column; Notes can sit on several.
+      setMapping((m) => m.map((x, j) => (j === i ? v : v !== "skip" && !MULTI_FIELDS.has(v) && x === v ? "skip" : x)));
+      if (v === "stage" || prev === "stage") setStageMap({});
+      if (v === "owner" || prev === "owner") setOwnerMap({});
+    });
+  }
+
+  function runPreview(maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }) {
     setError("");
     start(async () => {
-      const res = await previewImportAction(form({ ...options(), stageMap: map }));
+      const res = await previewImportAction(form(options(maps)));
       if (!res.ok) return setError(res.error);
       setPreview(res.data);
       setStageMap(Object.fromEntries(res.data.stageValues.map((v) => [v.value.toLowerCase(), v.stageId])));
+      setOwnerMap(Object.fromEntries(res.data.ownerValues.map((v) => [v.value.toLowerCase(), v.memberId])));
+      setStep(2);
     });
   }
 
@@ -86,199 +167,405 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
       const res = await importContactsAction(form(options()));
       if (!res.ok) return setError(res.error);
       setDone(res.data);
+      setStep(3);
     });
   }
 
+  // Field picker: grouped, searchable, and marks fields another column already uses.
+  const fieldData = useMemo(
+    () =>
+      IMPORT_FIELD_GROUPS.map((group) => ({
+        group,
+        items: IMPORT_FIELDS.filter((f) => f.group === group).map((f) => ({ value: f.key, label: f.label })),
+      })),
+    [],
+  );
+  const usedBy = (key: ImportField, i: number) => mapping.some((m, j) => j !== i && m === key);
+  const unmatched = IMPORT_FIELDS.filter((f) => f.key !== "skip" && !mapping.includes(f.key));
   const hasName = mapping.includes("name");
+  const skipped = mapping.filter((m) => m === "skip").length;
 
-  if (done) {
-    return (
-      <div className="card mt-6 p-8 text-center">
-        <p className="text-2xl font-bold">{done.message}</p>
-        <p className="mt-2 text-muted">
-          {done.duplicates} {done.duplicates === 1 ? "duplicate" : "duplicates"} skipped, {done.errors} {done.errors === 1 ? "row" : "rows"} with errors left out.
-        </p>
-        <div className="mt-6 flex justify-center gap-2">
-          <Link href="/businesses" className="btn btn-primary">See Businesses</Link>
-          <Link href="/today" className="btn btn-soft">Go to Today</Link>
-          <button type="button" className="btn btn-ghost" onClick={reset}>Import another file</button>
-        </div>
-      </div>
-    );
-  }
+  const errorAlert = error ? (
+    <Alert color="red" variant="light" title="Something needs a fix" role="alert" mt="md">
+      {error}
+    </Alert>
+  ) : null;
 
   return (
-    <div className="mt-6 space-y-6">
-      <section className="card p-5">
-        <h2 className="font-semibold">1. Choose your file</h2>
-        <p className="mt-1 text-sm text-muted">A .csv up to 2 MB. The file is read once and never saved.</p>
-        <label htmlFor="csv" className="sr-only">CSV file</label>
-        <input
-          id="csv"
-          type="file"
-          accept=".csv,text/csv"
-          className="input mt-3"
-          disabled={pending}
-          onChange={(e) => pick(e.target.files?.[0] ?? null)}
-        />
-        {analysis && <p className="mt-2 text-sm text-muted">{file?.name}: {analysis.rowCount} rows, {analysis.headers.length} columns.</p>}
-      </section>
-
-      {analysis && (
-        <section className="card p-5">
-          <h2 className="font-semibold">2. Match your columns</h2>
-          <p className="mt-1 text-sm text-muted">We guessed the obvious ones. Business name is required.</p>
-          {analysis.sensitive.length > 0 && (
-            <p role="note" className="mt-3 rounded-lg bg-surface-2 p-3 text-sm">
-              Grove never stores financing, credit, SSN or loan data, so these columns are skipped: <strong>{analysis.sensitive.join(", ")}</strong>.
-            </p>
-          )}
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            {analysis.headers.map((h, i) => {
-              const locked = analysis.sensitive.includes(h);
-              return (
-                <div key={`${h}-${i}`} className="flex items-center gap-2">
-                  <label htmlFor={`col-${i}`} className="min-w-0 flex-1 truncate text-sm font-semibold" title={h}>{h}</label>
-                  <select
-                    id={`col-${i}`}
-                    className="input w-44"
-                    value={locked ? "skip" : mapping[i]}
-                    disabled={locked || pending}
-                    onChange={(e) =>
-                      change(() => {
-                        const v = e.target.value as ImportField;
-                        setMapping((m) => m.map((x, j) => (j === i ? v : v !== "skip" && x === v ? "skip" : x)));
-                        if (v === "stage" || mapping[i] === "stage") setStageMap({});
-                      })
-                    }
-                  >
-                    {IMPORT_FIELDS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-                  </select>
+    <div className="mt-6">
+      <Stepper
+        active={step}
+        onStepClick={(s) => {
+          // Only steps already reached can be revisited, and never after the import ran.
+          if (done || pending) return;
+          if (s === 0 || (s === 1 && analysis) || (s === 2 && preview)) setStep(s);
+        }}
+        allowNextStepsSelect={false}
+        size="sm"
+        iconSize={32}
+        // Step descriptions hide on phones so the three steps fit on one line.
+        classNames={{ stepDescription: "hidden sm:block" }}
+      >
+        <Stepper.Step label="Upload" description="Your .csv file">
+          <Stack gap="md" mt="lg">
+            <Dropzone
+              onDrop={(files) => pick(files[0] ?? null)}
+              onReject={(r) => setError(r[0]?.errors[0]?.code === "file-too-large" ? "That file is over 2 MB. Split it into smaller files." : "That is not a .csv file.")}
+              accept={{ "text/csv": [".csv"], "application/vnd.ms-excel": [".csv"], "text/plain": [".csv"] }}
+              maxSize={IMPORT_MAX_BYTES}
+              multiple={false}
+              loading={pending}
+              radius="md"
+              aria-label="Choose a CSV file"
+            >
+              <Group justify="center" gap="lg" mih={150} style={{ pointerEvents: "none" }}>
+                <Dropzone.Accept>
+                  <ThemeIcon size={48} radius="xl" variant="light"><IconUpload /></ThemeIcon>
+                </Dropzone.Accept>
+                <Dropzone.Reject>
+                  <ThemeIcon size={48} radius="xl" variant="light" color="red"><IconX /></ThemeIcon>
+                </Dropzone.Reject>
+                <Dropzone.Idle>
+                  <ThemeIcon size={48} radius="xl" variant="light"><IconFile /></ThemeIcon>
+                </Dropzone.Idle>
+                <div>
+                  <Text fw={700}>Drop your .csv here or click to choose it</Text>
+                  <Text size="sm" c="dimmed" mt={4}>Up to 2 MB and 5,000 rows. The file is read once and never saved.</Text>
                 </div>
-              );
-            })}
-          </div>
+              </Group>
+            </Dropzone>
 
-          <div className="mt-5 grid gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="owner" className="label">Owner for every imported business</label>
-              <select id="owner" className="input" value={ownerId} disabled={pending} onChange={(e) => change(() => setOwnerId(e.target.value))}>
-                {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="stage" className="label">Default stage</label>
-              <select id="stage" className="input" value={stageId} disabled={pending} onChange={(e) => change(() => setStageId(e.target.value))}>
-                {stages.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-              </select>
-            </div>
-          </div>
-          <p className="mt-2 text-xs text-muted">Leads 14 or more days old in a follow-up stage come in as one decide task, not a pile of overdue follow-ups.</p>
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+              <Card padding="md">
+                <Text fw={700} size="sm">Coming from Google Sheets?</Text>
+                <Text size="sm" c="dimmed" mt={4}>Open the sheet, then File, Download, Comma separated values (.csv). Excel works too: Save As, CSV.</Text>
+              </Card>
+              <Card padding="md">
+                <Text fw={700} size="sm">Starting fresh?</Text>
+                <Text size="sm" c="dimmed" mt={4}>Get a sheet with every Grove column. Fill it in, then drop it above.</Text>
+                <Button variant="light" size="xs" mt="sm" leftSection={<IconDownload />} onClick={downloadTemplate}>
+                  Download template
+                </Button>
+              </Card>
+            </SimpleGrid>
+            {errorAlert}
+          </Stack>
+        </Stepper.Step>
 
-          <div className="mt-5 flex items-center gap-3">
-            <button type="button" className="btn btn-primary" disabled={!hasName || pending} onClick={() => runPreview()}>
-              {pending ? "Working..." : "Preview import"}
-            </button>
-            {!hasName && <span className="text-sm text-muted">Pick the Business name column first.</span>}
-          </div>
-        </section>
-      )}
+        <Stepper.Step label="Match columns" description="Tell Grove what each one is">
+          {analysis && (
+            <Stack gap="md" mt="lg">
+              <Group justify="space-between" align="flex-end" wrap="wrap">
+                <div>
+                  <Title order={2} size="h4">Match your columns</Title>
+                  <Text size="sm" c="dimmed">
+                    {file?.name}: {plural(analysis.rowCount, "row", "rows")}, {plural(analysis.headers.length, "column", "columns")}. We guessed the obvious ones. Business name is required.
+                  </Text>
+                </div>
+                <Button variant="subtle" size="xs" onClick={() => setStep(0)}>Choose a different file</Button>
+              </Group>
 
-      {preview && (
-        <section className="card p-5">
-          <h2 className="font-semibold">3. Check the dry run</h2>
-          <p className="mt-1 text-sm text-muted">Nothing is saved yet.</p>
-          <dl className="mt-4 grid grid-cols-3 gap-3 text-center">
-            <div className="rounded-lg bg-surface-2 p-3"><dt className="text-xs text-muted">Will create</dt><dd className="text-2xl font-bold">{preview.counts.create}</dd></div>
-            <div className="rounded-lg bg-surface-2 p-3"><dt className="text-xs text-muted">Duplicates skipped</dt><dd className="text-2xl font-bold">{preview.counts.duplicates}</dd></div>
-            <div className="rounded-lg bg-surface-2 p-3"><dt className="text-xs text-muted">Rows with errors</dt><dd className="text-2xl font-bold">{preview.counts.errors}</dd></div>
-          </dl>
-
-          {preview.stageValues.length > 0 && (
-            <div className="mt-5">
-              <h3 className="text-sm font-semibold">Map your stage values</h3>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {preview.stageValues.map((v, i) => (
-                  <div key={v.value} className="flex items-center gap-2">
-                    <label htmlFor={`sv-${i}`} className="min-w-0 flex-1 truncate text-sm">{v.value}</label>
-                    <select
-                      id={`sv-${i}`}
-                      className="input w-44"
-                      value={stageMap[v.value.toLowerCase()] ?? ""}
-                      disabled={pending}
-                      onChange={(e) => {
-                        const next = { ...stageMap, [v.value.toLowerCase()]: e.target.value };
-                        setStageMap(next);
-                        runPreview(next);
-                      }}
-                    >
-                      <option value="">Use default</option>
-                      {stages.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {preview.errors.length > 0 && (
-            <details className="mt-5">
-              <summary className="cursor-pointer text-sm font-semibold">Rows with errors ({preview.counts.errors})</summary>
-              <ul className="mt-2 space-y-1 text-sm text-muted">
-                {preview.errors.map((e) => <li key={e.line}>Row {e.line}: {e.error}</li>)}
-              </ul>
-            </details>
-          )}
-          {preview.duplicates.length > 0 && (
-            <details className="mt-3">
-              <summary className="cursor-pointer text-sm font-semibold">Duplicates ({preview.counts.duplicates})</summary>
-              <ul className="mt-2 space-y-1 text-sm text-muted">
-                {preview.duplicates.map((d) => <li key={d.line}>Row {d.line}: {d.name} ({d.reason.toLowerCase()})</li>)}
-              </ul>
-            </details>
-          )}
-
-          {preview.sample.length > 0 && (
-            <div className="mt-5 overflow-x-auto rounded-lg border border-line">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-line bg-surface-2 text-xs uppercase tracking-wider text-muted">
-                  <tr>
-                    <th className="px-3 py-2">Row</th>
-                    <th className="px-3 py-2">Business</th>
-                    <th className="hidden px-3 py-2 md:table-cell">Contact</th>
-                    <th className="hidden px-3 py-2 md:table-cell">Phone</th>
-                    <th className="px-3 py-2">Stage</th>
-                    <th className="hidden px-3 py-2 sm:table-cell">Added</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.sample.map((r) => (
-                    <tr key={r.line} className="border-b border-line last:border-0">
-                      <td className="px-3 py-2 text-muted">{r.line}</td>
-                      <td className="px-3 py-2 font-semibold">{r.name}</td>
-                      <td className="hidden px-3 py-2 text-muted md:table-cell">{r.contactName}</td>
-                      <td className="hidden px-3 py-2 md:table-cell">{r.phone}</td>
-                      <td className="px-3 py-2">{r.stage}</td>
-                      <td className="hidden px-3 py-2 text-muted sm:table-cell">{r.createdOn}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {preview.counts.create > preview.sample.length && (
-                <p className="border-t border-line px-3 py-2 text-xs text-muted">Showing the first {preview.sample.length} of {preview.counts.create}.</p>
+              {analysis.sensitive.length > 0 && (
+                <Alert variant="light" title="Some columns are skipped on purpose">
+                  Grove never stores financing, credit, SSN or loan data, so these are left out: <strong>{analysis.sensitive.join(", ")}</strong>.
+                </Alert>
               )}
-            </div>
+
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                {analysis.headers.map((h, i) => {
+                  const locked = analysis.sensitive.includes(h);
+                  const value = locked ? "skip" : mapping[i];
+                  const samples = analysis.samples[i] ?? [];
+                  return (
+                    <Paper key={`${h}-${i}`} withBorder p="sm" style={{ opacity: value === "skip" ? 0.75 : 1 }}>
+                      <Group justify="space-between" gap="xs" wrap="nowrap" align="flex-start">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <Text fw={700} size="sm" truncate title={h}>{h}</Text>
+                          <Text size="xs" c="dimmed" truncate title={samples.join(", ")}>
+                            {samples.length ? `e.g. ${samples.join(", ")}` : "Empty column"}
+                          </Text>
+                        </div>
+                        <Select
+                          w={190}
+                          aria-label={`Grove field for ${h}`}
+                          data={fieldData}
+                          value={value}
+                          disabled={locked || pending}
+                          searchable
+                          nothingFoundMessage="No field by that name"
+                          maxDropdownHeight={320}
+                          onChange={(v) => v && setColumn(i, v as ImportField)}
+                          renderOption={({ option, checked }) => {
+                            const f = FIELD[option.value as ImportField];
+                            const taken = usedBy(f.key, i) && !MULTI_FIELDS.has(f.key) && f.key !== "skip";
+                            return (
+                              <div style={{ flex: 1 }}>
+                                <Group gap={6} wrap="nowrap">
+                                  <Text size="sm" fw={checked ? 700 : 500}>{f.label}</Text>
+                                  {taken && <Badge size="xs" variant="light" color="gray">in use</Badge>}
+                                </Group>
+                                <Text size="xs" c="dimmed">{f.hint}</Text>
+                              </div>
+                            );
+                          }}
+                        />
+                      </Group>
+                      {value !== "skip" && <Text size="xs" c="dimmed" mt={6}>{FIELD[value].hint}</Text>}
+                    </Paper>
+                  );
+                })}
+              </SimpleGrid>
+
+              {unmatched.length > 0 && (
+                <Paper withBorder p="sm">
+                  <Text size="sm" fw={700}>Grove fields not matched yet</Text>
+                  <Text size="xs" c="dimmed">If your sheet has any of these, pick them in a column above. Anything left out can be added on the business later.</Text>
+                  <Group gap={6} mt="xs">
+                    {unmatched.map((f) => (
+                      <Badge key={f.key} variant="light" color={f.key === "name" ? "red" : "gray"} title={f.hint}>{f.label}</Badge>
+                    ))}
+                  </Group>
+                </Paper>
+              )}
+
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+                <Select
+                  label="Owner when a row has no one assigned"
+                  description={mapping.includes("owner") ? "Rows with a teammate in Assigned to keep that person." : "Every imported business goes to this person."}
+                  data={memberOptions}
+                  value={ownerId}
+                  disabled={pending}
+                  onChange={(v) => v && change(() => setOwnerId(v))}
+                />
+                <Select
+                  label="Stage when a row has none"
+                  description="Leads 14 or more days old in a follow-up stage come in as one decide task, not a pile of overdue follow-ups."
+                  data={stageOptions}
+                  value={stageId}
+                  disabled={pending}
+                  onChange={(v) => v && change(() => setStageId(v))}
+                />
+              </SimpleGrid>
+
+              {errorAlert}
+              <Group justify="space-between" mt="xs">
+                <Text size="sm" c="dimmed">
+                  {hasName ? `${plural(mapping.length - skipped, "column", "columns")} matched, ${skipped} skipped.` : "Pick the Business name column first."}
+                </Text>
+                <Group gap="xs">
+                  <Button variant="default" onClick={() => setStep(0)} disabled={pending}>Back</Button>
+                  <Button onClick={() => runPreview()} disabled={!hasName} loading={pending}>Preview import</Button>
+                </Group>
+              </Group>
+            </Stack>
           )}
+        </Stepper.Step>
 
-          <div className="mt-5">
-            <button type="button" className="btn btn-primary" disabled={pending || preview.counts.create === 0} onClick={runImport}>
-              {pending ? "Importing..." : `Import ${preview.counts.create} ${preview.counts.create === 1 ? "business" : "businesses"}`}
-            </button>
-          </div>
-        </section>
-      )}
+        <Stepper.Step label="Review" description="Dry run, nothing saved">
+          {preview && (
+            <Stack gap="md" mt="lg">
+              <div>
+                <Title order={2} size="h4">Check the dry run</Title>
+                <Text size="sm" c="dimmed">Nothing is saved yet. Change anything below and the numbers update.</Text>
+              </div>
 
-      {error && <p role="alert" className="rounded-lg bg-surface-2 p-3 text-sm font-semibold text-overdue">{error}</p>}
+              <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
+                <Stat label="Will create" value={preview.counts.create} />
+                <Stat label="Duplicates skipped" value={preview.counts.duplicates} />
+                <Stat label="Rows with errors" value={preview.counts.errors} tone={preview.counts.errors ? "warn" : undefined} />
+                <Stat label="Follow-up reminders" value={preview.counts.followUps} />
+              </SimpleGrid>
+
+              {preview.stageValues.length > 0 && (
+                <ValueMap
+                  title="Match your stage values"
+                  hint="Values we could not match use the default stage."
+                  values={preview.stageValues.map((v) => ({ value: v.value, picked: v.stageId }))}
+                  current={stageMap}
+                  options={stageOptions}
+                  defaultLabel={`Default (${stages.find((s) => s.id === stageId)?.label ?? "stage"})`}
+                  disabled={pending}
+                  onPick={(k, id) => {
+                    const next = { ...stageMap, [k]: id };
+                    setStageMap(next);
+                    runPreview({ stageMap: next });
+                  }}
+                />
+              )}
+
+              {preview.ownerValues.length > 0 && (
+                <ValueMap
+                  title="Match your Assigned to values"
+                  hint="Names or emails we could not match go to the default owner."
+                  values={preview.ownerValues.map((v) => ({ value: v.value, picked: v.memberId }))}
+                  current={ownerMap}
+                  options={memberOptions}
+                  defaultLabel={`Default (${members.find((m) => m.id === ownerId)?.name ?? "owner"})`}
+                  disabled={pending}
+                  onPick={(k, id) => {
+                    const next = { ...ownerMap, [k]: id };
+                    setOwnerMap(next);
+                    runPreview({ ownerMap: next });
+                  }}
+                />
+              )}
+
+              {(preview.errors.length > 0 || preview.duplicates.length > 0) && (
+                <Accordion variant="separated" radius="md">
+                  {preview.errors.length > 0 && (
+                    <Accordion.Item value="errors">
+                      <Accordion.Control>Rows with errors ({preview.counts.errors})</Accordion.Control>
+                      <Accordion.Panel>
+                        <Stack gap={4}>
+                          {preview.errors.map((e) => <Text key={e.line} size="sm" c="dimmed">Row {e.line}: {e.error}</Text>)}
+                          {preview.counts.errors > preview.errors.length && <Text size="xs" c="dimmed">Showing the first {preview.errors.length}.</Text>}
+                        </Stack>
+                      </Accordion.Panel>
+                    </Accordion.Item>
+                  )}
+                  {preview.duplicates.length > 0 && (
+                    <Accordion.Item value="dupes">
+                      <Accordion.Control>Duplicates ({preview.counts.duplicates})</Accordion.Control>
+                      <Accordion.Panel>
+                        <Stack gap={4}>
+                          {preview.duplicates.map((d) => <Text key={d.line} size="sm" c="dimmed">Row {d.line}: {d.name} ({d.reason.toLowerCase()})</Text>)}
+                          {preview.counts.duplicates > preview.duplicates.length && <Text size="xs" c="dimmed">Showing the first {preview.duplicates.length}.</Text>}
+                        </Stack>
+                      </Accordion.Panel>
+                    </Accordion.Item>
+                  )}
+                </Accordion>
+              )}
+
+              {preview.sample.length > 0 && (
+                <Paper withBorder radius="md" style={{ overflow: "hidden" }}>
+                  <ScrollArea type="auto">
+                    <Table striped highlightOnHover verticalSpacing="xs" fz="sm" miw={840}>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Row</Table.Th>
+                          <Table.Th>Business</Table.Th>
+                          <Table.Th>Contact</Table.Th>
+                          <Table.Th>Role</Table.Th>
+                          <Table.Th>Phone</Table.Th>
+                          <Table.Th>Stage</Table.Th>
+                          <Table.Th>Assigned to</Table.Th>
+                          <Table.Th>Tier</Table.Th>
+                          <Table.Th>Follow-up</Table.Th>
+                          <Table.Th>Added</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {preview.sample.map((r) => (
+                          <Table.Tr key={r.line}>
+                            <Table.Td c="dimmed">{r.line}</Table.Td>
+                            <Table.Td fw={700}>{r.name}</Table.Td>
+                            <Table.Td c="dimmed">{r.contactName}</Table.Td>
+                            <Table.Td c="dimmed">{r.contactRole}</Table.Td>
+                            <Table.Td>{r.phone}</Table.Td>
+                            <Table.Td>{r.stage}</Table.Td>
+                            <Table.Td>{r.owner}</Table.Td>
+                            <Table.Td>{r.tier}</Table.Td>
+                            <Table.Td>{r.followUpOn}</Table.Td>
+                            <Table.Td c="dimmed">{r.createdOn}</Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </ScrollArea>
+                  {preview.counts.create > preview.sample.length && (
+                    <Text size="xs" c="dimmed" px="sm" py={6} style={{ borderTop: "1px solid var(--border)" }}>
+                      Showing the first {preview.sample.length} of {preview.counts.create}.
+                    </Text>
+                  )}
+                </Paper>
+              )}
+
+              {errorAlert}
+              <Group justify="flex-end" gap="xs">
+                <Button variant="default" onClick={() => setStep(1)} disabled={pending}>Back to columns</Button>
+                <Button onClick={runImport} loading={pending} disabled={preview.counts.create === 0}>
+                  Import {plural(preview.counts.create, "business", "businesses")}
+                </Button>
+              </Group>
+            </Stack>
+          )}
+        </Stepper.Step>
+
+        <Stepper.Completed>
+          {done && (
+            <Card padding="xl" mt="lg" ta="center">
+              <ThemeIcon size={56} radius="xl" mx="auto"><IconCheck /></ThemeIcon>
+              <Title order={2} size="h3" mt="md">{done.message}</Title>
+              <Text c="dimmed" mt={4}>
+                {plural(done.duplicates, "duplicate", "duplicates")} skipped, {plural(done.errors, "row", "rows")} with errors left out.
+              </Text>
+              <Group justify="center" gap="xs" mt="lg">
+                <Button component={Link} href="/businesses">See Businesses</Button>
+                <Button component={Link} href="/today" variant="light">Go to Today</Button>
+                <Button variant="subtle" onClick={reset}>Import another file</Button>
+              </Group>
+            </Card>
+          )}
+        </Stepper.Completed>
+      </Stepper>
     </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: number; tone?: "warn" }) {
+  return (
+    <Paper withBorder p="sm" ta="center">
+      <Text size="xs" c="dimmed">{label}</Text>
+      <Text fz={26} fw={800} c={tone === "warn" ? "var(--overdue)" : undefined}>{value}</Text>
+    </Paper>
+  );
+}
+
+/** One Select per distinct sheet value, for matching stage or teammate names. */
+function ValueMap({
+  title,
+  hint,
+  values,
+  current,
+  options,
+  defaultLabel,
+  disabled,
+  onPick,
+}: {
+  title: string;
+  hint: string;
+  values: { value: string; picked: string }[];
+  current: Record<string, string>;
+  options: { value: string; label: string }[];
+  defaultLabel: string;
+  disabled: boolean;
+  onPick: (key: string, id: string) => void;
+}) {
+  const data = [{ value: DEFAULT, label: defaultLabel }, ...options];
+  return (
+    <Paper withBorder p="sm">
+      <Text size="sm" fw={700}>{title}</Text>
+      <Text size="xs" c="dimmed">{hint}</Text>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt="sm">
+        {values.map((v) => {
+          const k = v.value.toLowerCase();
+          const picked = current[k] ?? v.picked;
+          return (
+            <Group key={v.value} gap="xs" wrap="nowrap">
+              <Text size="sm" truncate style={{ flex: 1, minWidth: 0 }} title={v.value}>{v.value}</Text>
+              <Select
+                w={230}
+                aria-label={`Match ${v.value}`}
+                data={data}
+                value={picked || DEFAULT}
+                disabled={disabled}
+                onChange={(id) => id && onPick(k, id === DEFAULT ? "" : id)}
+              />
+            </Group>
+          );
+        })}
+      </SimpleGrid>
+    </Paper>
   );
 }

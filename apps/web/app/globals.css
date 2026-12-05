@@ -1,4 +1,9 @@
+/* Layer order: Mantine sits above Tailwind's reset and below Grove components and utilities,
+   so Tailwind classes and .btn/.card still win over Mantine defaults. */
+@layer theme, base, mantine, components, utilities;
 @import "tailwindcss";
+@import "@mantine/core/styles.layer.css";
+@import "@mantine/dropzone/styles.layer.css";
 
 /* Grove tokens. Mirrors packages/brand (tokens.test.ts keeps them in sync). */
 :root {

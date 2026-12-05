@@ -3,23 +3,21 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { ActionIcon, Avatar, Menu, Text, UnstyledButton } from "@mantine/core";
 import { authClient } from "../../lib/auth-client";
+import { useToggleTheme } from "../Providers";
 import { GroveLogo, GroveMark } from "../Logo";
-import { BottomTabs, SideNav } from "./Nav";
+import { BottomTabs, SideNav, WORKSPACE_ITEMS, WorkspaceNav } from "./Nav";
 import { NewLeadDialog, ReminderDialog, type MemberOpt } from "./Dialogs";
 import { CommandPalette, type PaletteBiz } from "./CommandPalette";
-import { IconBell, IconPlus, IconSun } from "./Icons";
+import { IconBell, IconLogout, IconPlus, IconSun } from "./Icons";
 
-function toggleTheme() {
-  const root = document.documentElement;
-  const isDark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-  const next = isDark ? "light" : "dark";
-  root.dataset.theme = next;
-  try { localStorage.setItem("grove-theme", next); } catch {}
-}
-
-function ThemeToggle() {
-  return <button type="button" onClick={toggleTheme} className="btn btn-ghost btn-sm" aria-label="Switch light or dark"><IconSun /></button>;
+function ThemeToggle({ onToggle }: { onToggle: () => void }) {
+  return (
+    <ActionIcon variant="subtle" color="gray" size="lg" onClick={onToggle} aria-label="Switch light or dark">
+      <IconSun />
+    </ActionIcon>
+  );
 }
 
 export function Shell({
@@ -40,6 +38,7 @@ export function Shell({
   workspaceName: string;
 }) {
   const router = useRouter();
+  const toggleTheme = useToggleTheme();
   const [lead, setLead] = useState(false);
   const [rem, setRem] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -72,25 +71,11 @@ export function Shell({
       <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-surface p-4 md:flex">
         <Link href="/today" className="mb-6 px-2" aria-label="Today"><GroveLogo /></Link>
         <SideNav badge={badge} />
-        {canImport && (
-          <Link href="/import" className="mt-4 block rounded-lg px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-fg">
-            Import from CSV
-          </Link>
-        )}
-        {canImport && (
-          <Link href="/templates" className="block rounded-lg px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-fg">
-            Message templates
-          </Link>
-        )}
-        {canImport && (
-          <Link href="/team" className="block rounded-lg px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2 hover:text-fg">
-            Team and waitlist
-          </Link>
-        )}
+        {canImport && <WorkspaceNav />}
         <div className="mt-auto space-y-2 border-t border-line pt-4">
           <p className="px-2 text-xs text-muted">{workspaceName}</p>
           <div className="flex items-center gap-1">
-            <ThemeToggle />
+            <ThemeToggle onToggle={toggleTheme} />
             <button type="button" className="btn btn-ghost btn-sm" onClick={signOut}>Sign out</button>
           </div>
         </div>
@@ -111,20 +96,34 @@ export function Shell({
           <div className="hidden flex-1 sm:block" />
           <button type="button" className="btn btn-soft btn-sm" onClick={() => setRem(true)}><IconBell /> <span className="hidden sm:inline">Reminder</span></button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setLead(true)}><IconPlus /> New lead</button>
-          <div className="md:hidden"><ThemeToggle /></div>
-          <details className="relative">
-            <summary className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full text-sm font-bold text-white" style={{ background: color }} aria-label="Account">
-              {me.name.slice(0, 1).toUpperCase()}
-            </summary>
-            <div className="card absolute right-0 mt-2 w-48 p-2 shadow-lg">
-              <p className="px-2 py-1 text-sm font-semibold">{me.name}</p>
-              <p className="px-2 pb-2 text-xs capitalize text-muted">{me.role}</p>
-              {canImport && <Link href="/templates" className="btn btn-ghost btn-sm w-full justify-start">Message templates</Link>}
-              {canImport && <Link href="/team" className="btn btn-ghost btn-sm w-full justify-start">Team and waitlist</Link>}
-              {canImport && <Link href="/import" className="btn btn-ghost btn-sm w-full justify-start">Import from CSV</Link>}
-              <button type="button" className="btn btn-ghost btn-sm w-full justify-start" onClick={signOut}>Sign out</button>
-            </div>
-          </details>
+          <div className="md:hidden"><ThemeToggle onToggle={toggleTheme} /></div>
+          <Menu position="bottom-end" width={240} withinPortal>
+            <Menu.Target>
+              <UnstyledButton aria-label="Account and workspace menu" className="rounded-full">
+                <Avatar radius="xl" size={32} styles={{ placeholder: { background: color, color: "#fff", fontWeight: 700 } }}>
+                  {me.name.slice(0, 1).toUpperCase()}
+                </Avatar>
+              </UnstyledButton>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <div className="px-3 py-2">
+                <Text size="sm" fw={700} truncate>{me.name}</Text>
+                <Text size="xs" c="dimmed">{me.role.charAt(0).toUpperCase() + me.role.slice(1)} at {workspaceName}</Text>
+              </div>
+              {canImport && (
+                <>
+                  <Menu.Divider />
+                  <Menu.Label>Workspace</Menu.Label>
+                  {WORKSPACE_ITEMS.map(({ href, label, Icon }) => (
+                    <Menu.Item key={href} component={Link} href={href} leftSection={<Icon />}>{label}</Menu.Item>
+                  ))}
+                </>
+              )}
+              <Menu.Divider />
+              <Menu.Item leftSection={<IconSun />} onClick={toggleTheme}>Switch light or dark</Menu.Item>
+              <Menu.Item leftSection={<IconLogout />} onClick={signOut}>Sign out</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
         </header>
         <main id="main-content" className="mx-auto max-w-6xl px-4 py-6 sm:px-6">{children}</main>
       </div>
