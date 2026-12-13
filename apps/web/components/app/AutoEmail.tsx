@@ -24,7 +24,7 @@ export function AutoEmailSwitch({ on }: { on: boolean }) {
   );
 }
 
-export function ContactAutoEmailSwitch({ id, on, workspaceOn }: { id: string; on: boolean; workspaceOn: boolean }) {
+export function ContactAutoEmailSwitch({ id, on, workspaceOn, hasEmail = true }: { id: string; on: boolean; workspaceOn: boolean; hasEmail?: boolean }) {
   const { act, pending } = useAct();
   const [value, setValue] = useState(on);
   return (
@@ -32,8 +32,8 @@ export function ContactAutoEmailSwitch({ id, on, workspaceOn }: { id: string; on
       checked={value}
       disabled={pending}
       size="sm"
-      label="Automatic emails"
-      description={workspaceOn ? undefined : "Off for the whole team right now"}
+      label="Auto email"
+      description={!hasEmail ? "Needs an email address" : workspaceOn ? undefined : "Team switch is off"}
       onChange={(e) => {
         const next = e.currentTarget.checked;
         setValue(next);
