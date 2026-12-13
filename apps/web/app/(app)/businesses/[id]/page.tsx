@@ -53,6 +53,9 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
               </span>
             )}
             {c.tier && <span className="pill bg-accent text-accent-fg">{c.tier}</span>}
+            <span className="ml-auto">
+              <ContactAutoEmailSwitch id={c.id} on={c.autoEmail} workspaceOn={autoOn ?? false} hasEmail={Boolean(c.email?.trim())} />
+            </span>
           </div>
           <p className="mt-1 text-sm text-muted">
             {[c.niche, c.source && `Found via ${c.source}`, owner && `Owner: ${owner.name}`].filter(Boolean).join(" · ")}
@@ -70,7 +73,6 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
             <SendEmailButton id={c.id} business={c.name} to={c.email} options={emailOptions} footer={ctx.workspace.emailFooter} company={ctx.workspace.name} />
           </div>
         )}
-        {autoOn != null && c.email && <ContactAutoEmailSwitch id={c.id} on={c.autoEmail} workspaceOn={autoOn} />}
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
