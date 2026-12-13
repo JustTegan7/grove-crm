@@ -9,7 +9,7 @@ import { useAct } from "./useAct";
 export type MemberOpt = { id: string; name: string; color: string; role: string };
 export type BizOpt = { id: string; name: string };
 
-function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emailAddressOf, replySearchQuery, stripQuoted } from "./replies";
+import { emailAddressOf, replySearchQuery, replyTaskTitle, stripQuoted } from "./replies";
 import { chunk } from "./importer";
 
 describe("replies", () => {
@@ -12,6 +12,11 @@ describe("replies", () => {
   it("builds one Gmail search for several leads", () => {
     const q = replySearchQuery(["A@x.com", "a@x.com", "bad address", "b@y.com"], new Date("2026-12-05T00:00:00Z"));
     expect(q).toBe("from:(a@x.com OR b@y.com) after:1796428800 -in:sent -in:drafts -in:chats");
+  });
+
+  it("titles the reply task after the business", () => {
+    expect(replyTaskTitle("  Sam's Cafe ")).toBe("Reply to Sam's Cafe");
+    expect(replyTaskTitle("x".repeat(300)).length).toBe(200);
   });
 
   it("chunks lists", () => {

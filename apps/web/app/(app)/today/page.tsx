@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { after } from "next/server";
 import { listNewReplies, maybeCheckMyReplies } from "../../../lib/services/replies";
+import { AutoEmailSwitch } from "../../../components/app/AutoEmail";
+import { workspaceAutoEmail } from "../../../lib/services/autoEmail";
 import { addDays } from "@grove/core";
 import { canSeeAll, getCtx } from "../../../lib/services/ctx";
 import { listOpenTasks } from "../../../lib/services/tasks";
@@ -25,13 +27,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const mine = !everyone || who !== "all";
   // Look for new lead replies after the page is sent, so Today never waits on Gmail.
   after(() => maybeCheckMyReplies(ctx));
-  const [open, members, stages, counts, templates, newReplies] = await Promise.all([
+  const [open, members, stages, counts, templates, newReplies, autoOn] = await Promise.all([
     listOpenTasks(ctx, { mine, until: addDays(ctx.today, 7) }),
     loadMembers(ctx.workspace.id),
     loadStages(ctx.workspace.id),
     stageCounts(ctx),
     listMessageTemplates(ctx),
     listNewReplies(ctx, mine),
+    workspaceAutoEmail(ctx),
   ]);
   const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   const views = open.map((t) => toTaskView(t, members, source));
@@ -128,6 +131,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       </div>
 
       <aside className="space-y-4">
+        {autoOn != null && (ctx.role === "owner" || ctx.role === "manager") && (
+          <div className="card p-5">
+            <h2 className="mb-3 font-bold">Automation</h2>
+            <AutoEmailSwitch on={autoOn} />
+          </div>
+        )}
         <div className="card p-5">
           <h2 className="font-bold">Your grove</h2>
           <p className="text-sm text-muted">

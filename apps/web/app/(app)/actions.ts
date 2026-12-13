@@ -120,6 +120,12 @@ export async function setWorkspaceAutoEmailAction(on: boolean) {
 export async function setContactAutoEmailAction(id: string, on: boolean) {
   return run((ctx) => autoEmail.setContactAutoEmail(ctx, { id, on }));
 }
+export async function sendBusinessEmailAction(input: { id: string; subject: string; body: string }) {
+  return run((ctx) => autoEmail.sendBusinessEmail(ctx, input));
+}
+export async function setAutoEmailForManyAction(ids: string[], on: boolean) {
+  return run((ctx) => autoEmail.setAutoEmailForMany(ctx, { ids, on }));
+}
 export async function saveEmailFooterAction(f: FormData) {
   return run((ctx) => autoEmail.saveEmailFooter(ctx, formObj(f)));
 }

@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { activities, cadenceSteps, contacts, googleConnections, messageTemplates, tasks, user, workspaces } from "@grove/db";
-import { AUTO_EMAIL_DAILY_CAP, DEFAULT_EMAIL_FOOTER, FOOTER_ADDRESS_PLACEHOLDER, autoEmailEarliest, autoEmailEligible, onComplete, todayIn, unknownFields } from "@grove/core";
+import { AUTO_EMAIL_DAILY_CAP, DEFAULT_EMAIL_FOOTER, FOOTER_ADDRESS_PLACEHOLDER, autoEmailEarliest, autoEmailEligible, onComplete, replyTaskTitle, todayIn, unknownFields } from "@grove/core";
 import { z } from "zod";
 import { db } from "../db";
 import { decryptSecret, encryptSecret } from "../crypto";
@@ -211,4 +211,82 @@ export async function saveEmailFooter(ctx: Ctx, raw: unknown) {
   if (bad.length) throw new Error(`Unknown field ${bad.map((b) => `{{${b}}}`).join(", ")}. Check the spelling.`);
   await db().update(workspaces).set({ emailFooter: footer }).where(eq(workspaces.id, ctx.workspace.id));
   return { message: "Footer saved. It is added to every follow-up email." };
+}
+
+const sendInput = z.object({
+  id: z.string().uuid(),
+  subject: z.string().trim().min(1, "Add a subject.").max(200, "Keep the subject under 200 characters."),
+  body: z.string().trim().min(1, "Write a message first.").max(10_000, "Keep the message under 10,000 characters."),
+});
+
+/**
+ * Sends one email to a business from the signed in person's own Google account. The workspace
+ * footer is added under the message, the email is logged on the business, and any open
+ * "Reply to" task for it is completed.
+ */
+export async function sendBusinessEmail(ctx: Ctx, raw: unknown) {
+  if (!googleEnabled()) throw new Error("Google sending is not set up on the server yet.");
+  const input = sendInput.parse(raw);
+  const [c] = await db()
+    .select()
+    .from(contacts)
+    .where(and(eq(contacts.id, input.id), eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), canSeeAll(ctx) ? undefined : eq(contacts.ownerId, ctx.userId)));
+  if (!c) throw new Error("That business was not found.");
+  const to = c.email?.trim();
+  if (!to) throw new Error("Add an email address to this business first.");
+  const [conn] = await db().select().from(googleConnections).where(eq(googleConnections.userId, ctx.userId));
+  if (!conn) throw new Error("Connect your Google account first. It is on the Email sending page.");
+  if (conn.lastError) throw new Error(conn.lastError);
+
+  const filled = fillTemplate(
+    { id: "", name: "", channel: "email", day: null, subject: null, body: input.body },
+    { business: c.name, contactName: c.contactName, owner: ctx.name, company: ctx.workspace.name, footer: ctx.workspace.emailFooter },
+  );
+  try {
+    const token = await accessToken(decryptSecret(conn.refreshToken));
+    await sendGmail(token, { fromName: ctx.name, fromEmail: conn.email, to, subject: input.subject, text: filled.body });
+  } catch (e) {
+    if (e instanceof GoogleError && e.needsReconnect) {
+      const reason = "Google access was removed. Reconnect on the Email sending page.";
+      await db().update(googleConnections).set({ lastError: reason }).where(eq(googleConnections.id, conn.id));
+      throw new Error(reason);
+    }
+    console.error("Manual email failed", c.id, e);
+    throw new Error("Google would not send it. Try again in a moment.");
+  }
+  await db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId: c.id, actorId: ctx.userId, type: "email", body: `Sent from ${conn.email}: ${input.subject}` });
+  await db()
+    .update(tasks)
+    .set({ doneAt: new Date() })
+    .where(and(eq(tasks.contactId, c.id), eq(tasks.kind, "manual"), eq(tasks.title, replyTaskTitle(c.name)), isNull(tasks.doneAt), isNull(tasks.deletedAt)));
+  return { message: `Email sent to ${c.name}.` };
+}
+
+/** Turns automatic emails on or off for many businesses at once (the ones in the filtered list). */
+export async function setAutoEmailForMany(ctx: Ctx, raw: unknown) {
+  const { ids, on } = z.object({ ids: z.array(z.string().uuid()).min(1).max(500), on: z.boolean() }).parse(raw);
+  const res = await db()
+    .update(contacts)
+    .set({ autoEmail: on })
+    .where(and(inArray(contacts.id, ids), eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), canSeeAll(ctx) ? undefined : eq(contacts.ownerId, ctx.userId)))
+    .returning({ id: contacts.id });
+  const n = res.length;
+  return { message: `Automatic emails ${on ? "on" : "off"} for ${n} ${n === 1 ? "business" : "businesses"}.` };
+}
+
+/** Email templates filled in for one business, for the Send email window. */
+export async function emailOptionsFor(ctx: Ctx, c: { name: string; contactName: string | null }, templates: import("./messages").MessageTemplateView[]) {
+  return templates
+    .filter((t) => t.channel === "email")
+    .map((t) => {
+      const f = fillTemplate(t, { business: c.name, contactName: c.contactName, owner: ctx.name, company: ctx.workspace.name, footer: null });
+      return { id: t.id, name: t.name, subject: f.subject ?? "", body: f.body };
+    });
+}
+
+/** Whether the signed in person can send from Grove right now. */
+export async function canSendEmail(ctx: Ctx): Promise<boolean> {
+  if (!googleEnabled()) return false;
+  const [c] = await db().select({ lastError: googleConnections.lastError }).from(googleConnections).where(eq(googleConnections.userId, ctx.userId));
+  return Boolean(c && !c.lastError);
 }

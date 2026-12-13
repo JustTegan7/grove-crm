@@ -103,6 +103,7 @@ export async function listContacts(ctx: Ctx, f: Partial<LeadFilters> = {}) {
       stageId: contacts.stageId,
       ownerId: contacts.ownerId,
       tier: contacts.tier,
+      autoEmail: contacts.autoEmail,
       nextDue,
     })
     .from(contacts)
