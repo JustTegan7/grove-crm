@@ -68,11 +68,18 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
           today={ctx.today}
           canDelete={ctx.role !== "salesperson"}
         />
-        {canSend && c.email && (
-          <div>
+        <div className="flex flex-wrap items-center gap-3">
+          {canSend && c.email ? (
             <SendEmailButton id={c.id} business={c.name} to={c.email} options={emailOptions} footer={ctx.workspace.emailFooter} company={ctx.workspace.name} />
-          </div>
-        )}
+          ) : (
+            <>
+              <button type="button" className="btn btn-primary btn-sm" disabled>Send email</button>
+              <span className="text-sm text-muted">
+                {!c.email ? "Add an email address to this business to send." : <>Connect your Google account on the <Link href="/email" className="font-semibold text-fg underline">Email sending page</Link> to send.</>}
+              </span>
+            </>
+          )}
+        </div>
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
