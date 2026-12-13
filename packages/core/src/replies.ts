@@ -28,3 +28,9 @@ export function stripQuoted(text: string): string {
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+/** Title of the task created when a business emails us, so it can be found and not duplicated. */
+export const REPLY_TASK_PREFIX = "Reply to ";
+export function replyTaskTitle(business: string): string {
+  return `${REPLY_TASK_PREFIX}${business.trim()}`.slice(0, 200);
+}

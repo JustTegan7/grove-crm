@@ -6,7 +6,9 @@ import { getContact, NotFoundError } from "../../../../lib/services/contacts";
 import { loadMembers, loadStages, loadSteps } from "../../../../lib/services/workspace";
 import { ProfileActions, ProfileForm, LogBox } from "../../../../components/app/Profile";
 import { ContactAutoEmailSwitch } from "../../../../components/app/AutoEmail";
-import { workspaceAutoEmail } from "../../../../lib/services/autoEmail";
+import { SendEmailButton } from "../../../../components/app/SendEmail";
+import { canSendEmail, emailOptionsFor, workspaceAutoEmail } from "../../../../lib/services/autoEmail";
+import { listMessageTemplates } from "../../../../lib/services/messages";
 import { listRepliesFor } from "../../../../lib/services/replies";
 import { TaskRow } from "../../../../components/app/TaskRow";
 import { ChannelIcon } from "../../../../components/app/Icons";
@@ -30,7 +32,8 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
     throw e;
   }
   const { contact: c, openTasks, history } = data;
-  const [stages, steps, members, files, autoOn, replies] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id), workspaceAutoEmail(ctx), listRepliesFor(ctx, c.id)]);
+  const [stages, steps, members, files, autoOn, replies, canSend, templates] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id), workspaceAutoEmail(ctx), listRepliesFor(ctx, c.id), canSendEmail(ctx), listMessageTemplates(ctx)]);
+  const emailOptions = canSend && c.email ? await emailOptionsFor(ctx, c, templates) : [];
   const stage = stages.find((s) => s.id === c.stageId);
   const nextStepId = openTasks.find((t) => t.kind === "followup")?.cadenceStepId;
   const owner = members.find((m) => m.id === c.ownerId);
@@ -62,6 +65,11 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
           today={ctx.today}
           canDelete={ctx.role !== "salesperson"}
         />
+        {canSend && c.email && (
+          <div>
+            <SendEmailButton id={c.id} business={c.name} to={c.email} options={emailOptions} footer={ctx.workspace.emailFooter} company={ctx.workspace.name} />
+          </div>
+        )}
         {autoOn != null && c.email && <ContactAutoEmailSwitch id={c.id} on={c.autoEmail} workspaceOn={autoOn} />}
       </header>
 

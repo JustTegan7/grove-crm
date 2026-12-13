@@ -18,6 +18,8 @@ import { getCtx, canSeeAll } from "../../../lib/services/ctx";
 import { countGaps, listContacts } from "../../../lib/services/contacts";
 import { loadMembers, loadStages } from "../../../lib/services/workspace";
 import { DuePill } from "../../../components/app/TaskRow";
+import { BulkAutoEmail } from "../../../components/app/SendEmail";
+import { workspaceAutoEmail } from "../../../lib/services/autoEmail";
 
 export const metadata: Metadata = { title: "Businesses" };
 
@@ -53,7 +55,7 @@ export default async function BusinessesPage({ searchParams }: { searchParams: P
     stageId: parsed.stageId && stages.some((s) => s.id === parsed.stageId) ? parsed.stageId : undefined,
     ownerId: parsed.ownerId && members.some((m) => m.id === parsed.ownerId) ? parsed.ownerId : undefined,
   };
-  const [rows, gaps] = await Promise.all([listContacts(ctx, f), countGaps(ctx)]);
+  const [rows, gaps, autoOn] = await Promise.all([listContacts(ctx, f), countGaps(ctx), workspaceAutoEmail(ctx)]);
   const canImport = ctx.role === "owner" || ctx.role === "manager";
   const showOwner = canSeeAll(ctx) && members.length > 1;
   const href = (next: LeadFilters) => `/businesses${leadFiltersQuery(next)}`;
@@ -138,6 +140,7 @@ export default async function BusinessesPage({ searchParams }: { searchParams: P
         {hasSmartFilters(f) && (
           <Link href={href(clearSmartFilters(f))} className="font-semibold text-fg underline" scroll={false}>Clear filters</Link>
         )}
+        {autoOn != null && rows.length > 0 && <BulkAutoEmail ids={rows.map((r) => r.id)} />}
       </div>
 
       {rows.length === 0 ? (
@@ -178,6 +181,7 @@ export default async function BusinessesPage({ searchParams }: { searchParams: P
                     <td className="px-4 py-3">
                       <Link href={`/businesses/${r.id}`} className="font-semibold hover:underline">{r.name}</Link>
                       {r.niche && <p className="text-xs text-muted">{r.niche}</p>}
+                      {autoOn && r.email?.trim() && !r.autoEmail && <p className="mt-1"><span className="pill bg-surface-2 text-xs">Automatic emails off</span></p>}
                       {rowGaps.length > 0 && (
                         <p className="mt-1 flex flex-wrap gap-1">
                           <span className="pill gap-pill">No {rowGaps.map((g) => SHORT_GAP[g]).join(", ")}</span>

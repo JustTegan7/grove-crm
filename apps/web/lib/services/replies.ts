@@ -1,7 +1,7 @@
 import "server-only";
 import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { activities, contacts, googleConnections, inboundEmails, memberships, user, workspaces } from "@grove/db";
-import { chunk, emailAddressOf, onReplied, replySearchQuery, stripQuoted, todayIn } from "@grove/core";
+import { activities, contacts, googleConnections, inboundEmails, memberships, tasks, user, workspaces } from "@grove/db";
+import { chunk, emailAddressOf, onReplied, replySearchQuery, replyTaskTitle, stripQuoted, todayIn } from "@grove/core";
 import { db } from "../db";
 import { decryptSecret } from "../crypto";
 import { accessToken, GoogleError, googleEnabled, readMessage, searchMessages } from "../google";
@@ -113,28 +113,46 @@ export async function checkReplies(now: Date, onlyUserId?: string, force = false
   return out;
 }
 
-/** Logs the email and, for a lead in an active cadence, runs the same steps as They replied. */
+/**
+ * Logs the email, makes sure the owner has a "Reply to" task for it (leads, clients and anyone
+ * else), and for a lead in an active cadence runs the same steps as They replied.
+ */
 async function stopCadenceForReply(workspaceId: string, contactId: string, inboxUserId: string, subject: string | null, now: Date) {
   const [ws] = await db().select().from(workspaces).where(eq(workspaces.id, workspaceId));
   const [row] = await db().select().from(contacts).where(eq(contacts.id, contactId));
   if (!ws || !row) return false;
   const label = `Email reply${subject ? `: ${subject}` : ""}`;
+  const today = todayIn(ws.timezone, now);
+  let stopped = false;
   if (!row.cadenceActive) {
     await db().insert(activities).values({ workspaceId, contactId, actorId: inboxUserId, type: "reply", body: label });
-    return false;
+  } else {
+    const [owner] = await db().select({ name: user.name, email: user.email }).from(user).where(eq(user.id, row.ownerId));
+    const ctx = { userId: row.ownerId, name: owner?.name ?? "", email: owner?.email ?? "", role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility, emailFooter: ws.emailFooter }, today } as Ctx;
+    const [stages, steps, open] = await Promise.all([
+      loadStages(workspaceId),
+      loadSteps(workspaceId),
+      openTasksFor(ctx, contactId),
+    ]);
+    const fx = onReplied({ contact: toState(row), stages, openTasks: open, steps, today });
+    fx.activities = fx.activities.map((a) => (a.type === "reply" ? { ...a, body: `${label}. Follow-ups stopped.` } : a));
+    await applyEffects(ctx, contactId, fx);
+    stopped = true;
   }
-  const today = todayIn(ws.timezone, now);
-  const [owner] = await db().select({ name: user.name, email: user.email }).from(user).where(eq(user.id, row.ownerId));
-  const ctx = { userId: row.ownerId, name: owner?.name ?? "", email: owner?.email ?? "", role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility, emailFooter: ws.emailFooter }, today } as Ctx;
-  const [stages, steps, open] = await Promise.all([
-    loadStages(workspaceId),
-    loadSteps(workspaceId),
-    openTasksFor(ctx, contactId),
-  ]);
-  const fx = onReplied({ contact: toState(row), stages, openTasks: open, steps, today });
-  fx.activities = fx.activities.map((a) => (a.type === "reply" ? { ...a, body: `${label}. Follow-ups stopped.` } : a));
-  await applyEffects(ctx, contactId, fx);
-  return true;
+  await ensureReplyTask(workspaceId, row, subject, today);
+  return stopped;
+}
+
+/** One open "Reply to" task per business, due today and owned by the business owner. */
+async function ensureReplyTask(workspaceId: string, row: { id: string; name: string; ownerId: string }, subject: string | null, today: string) {
+  const title = replyTaskTitle(row.name);
+  const [open] = await db()
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(eq(tasks.contactId, row.id), eq(tasks.kind, "manual"), eq(tasks.title, title), isNull(tasks.doneAt), isNull(tasks.deletedAt)))
+    .limit(1);
+  if (open) return;
+  await db().insert(tasks).values({ workspaceId, contactId: row.id, kind: "manual", channel: "email", title, note: subject ? `They emailed: ${subject}` : "They emailed.", dueDate: today, ownerId: row.ownerId });
 }
 
 /** Runs the check for this person in the background when their inbox has not been checked lately. */
