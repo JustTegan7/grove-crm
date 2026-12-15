@@ -388,3 +388,39 @@ export const inboundEmails = pgTable(
   },
   (t) => [uniqueIndex("inbound_emails_user_gmail").on(t.userId, t.gmailId), index("inbound_emails_contact").on(t.contactId, t.receivedAt)],
 );
+
+/**
+ * Demo requests from the Evergreen website (POST /api/inbound/leads). One row per
+ * accepted request, so ad attribution (gclid etc.) stays queryable for offline conversions.
+ */
+export const inboundLeads = pgTable(
+  "inbound_leads",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Set once the business is created or matched. Null only while the request is being handled. */
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "cascade" }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    /** True when it matched a business from the last 30 days instead of creating one. */
+    repeat: boolean("repeat").notNull().default(false),
+    email: text("email"),
+    phone: text("phone"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    utmTerm: text("utm_term"),
+    utmContent: text("utm_content"),
+    gclid: text("gclid"),
+    gbraid: text("gbraid"),
+    wbraid: text("wbraid"),
+    landingPage: text("landing_page"),
+    formPlacement: text("form_placement"),
+    ...stamps,
+  },
+  (t) => [
+    uniqueIndex("inbound_leads_ws_key").on(t.workspaceId, t.idempotencyKey),
+    index("inbound_leads_contact").on(t.contactId),
+    index("inbound_leads_ws_created").on(t.workspaceId, t.createdAt),
+  ],
+);
+

@@ -187,6 +187,14 @@ export function onComplete(args: {
   return fx;
 }
 
+/**
+ * The stage a person moves a lead to once they have talked: the first active
+ * stage (by position) that stops the cadence. Used for replies and inbound demo requests.
+ */
+export function contactedStage(stages: StageDef[]): StageDef | undefined {
+  return sortStages(stages).find((s) => s.group === "active" && s.cadenceBehavior === "stop");
+}
+
 /** The customer replied: stop the cadence and hand it to a person. */
 export function onReplied(args: {
   contact: ContactState;
@@ -197,7 +205,7 @@ export function onReplied(args: {
 }): Effects {
   const { contact, stages, openTasks, steps, today } = args;
   const from = stages.find((s) => s.id === contact.stageId);
-  const target = sortStages(stages).find((s) => s.group === "active" && s.cadenceBehavior === "stop");
+  const target = contactedStage(stages);
   if (!from || !target) return empty();
   const fx =
     from.id === target.id
