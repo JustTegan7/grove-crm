@@ -3,7 +3,7 @@ import { isValidPhone, PHONE_ERROR } from "./phone";
 import { TIERS } from "./types";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date");
-const optText = (max = 500) =>
+export const optText = (max = 500) =>
   z
     .string()
     .trim()

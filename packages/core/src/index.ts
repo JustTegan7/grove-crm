@@ -17,3 +17,4 @@ export * from "./leadFilters";
 export * from "./cadenceEdit";
 export * from "./autoEmail";
 export * from "./replies";
+export * from "./inbound";

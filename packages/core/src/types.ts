@@ -65,7 +65,7 @@ export interface Effects {
   createTasks: NewTask[];
   cancelTaskIds: string[];
   contactPatch: Partial<Omit<ContactState, "id" | "ownerId">>;
-  activities: { type: "stage" | "system" | "reply" | "email"; body: string }[];
+  activities: { type: "stage" | "system" | "reply" | "email" | "note"; body: string }[];
   /** Plain-language note for the UI toast. */
   message: string;
 }
