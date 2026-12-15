@@ -7,7 +7,8 @@ import { workspaceAutoEmail } from "../../../lib/services/autoEmail";
 import { addDays } from "@grove/core";
 import { canSeeAll, getCtx } from "../../../lib/services/ctx";
 import { listOpenTasks } from "../../../lib/services/tasks";
-import { stageCounts } from "../../../lib/services/contacts";
+import { listUnclaimed, stageCounts } from "../../../lib/services/contacts";
+import { ClaimButton } from "../../../components/app/ClaimButton";
 import { loadMembers, loadStages } from "../../../lib/services/workspace";
 import { listMessageTemplates } from "../../../lib/services/messages";
 import { toTaskView } from "../../../lib/views";
@@ -27,7 +28,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const mine = !everyone || who !== "all";
   // Look for new lead replies after the page is sent, so Today never waits on Gmail.
   after(() => maybeCheckMyReplies(ctx));
-  const [open, members, stages, counts, templates, newReplies, autoOn] = await Promise.all([
+  const [open, members, stages, counts, templates, newReplies, autoOn, unclaimed] = await Promise.all([
     listOpenTasks(ctx, { mine, until: addDays(ctx.today, 7) }),
     loadMembers(ctx.workspace.id),
     loadStages(ctx.workspace.id),
@@ -35,6 +36,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     listMessageTemplates(ctx),
     listNewReplies(ctx, mine),
     workspaceAutoEmail(ctx),
+    listUnclaimed(ctx),
   ]);
   const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   const views = open.map((t) => toTaskView(t, members, source));
@@ -64,6 +66,29 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             </Link>
           </div>}
         </div>
+
+        {unclaimed.length > 0 && (
+          <section className="card mt-6 border-primary p-4" aria-labelledby="h-unclaimed">
+            <h2 id="h-unclaimed" className="font-bold">
+              {unclaimed.length} unclaimed {unclaimed.length === 1 ? "lead" : "leads"}
+            </h2>
+            <p className="text-sm text-muted">Website demo requests. First to claim it owns it.</p>
+            <ul className="mt-2 divide-y divide-line">
+              {unclaimed.map((u) => (
+                <li key={u.id} className="flex items-center justify-between gap-3 py-2">
+                  <Link href={`/businesses/${u.id}`} className="min-w-0 hover:underline">
+                    <span className="font-semibold">{u.name}</span>
+                    {u.contactName && u.contactName !== u.name && <span className="text-muted"> · {u.contactName}</span>}
+                    <span className="block truncate text-sm text-muted">
+                      {u.source ?? "Website demo request"} · {u.createdAt.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: ctx.workspace.timezone })}
+                    </span>
+                  </Link>
+                  <ClaimButton id={u.id} name={u.name} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {newReplies.length > 0 && (
           <section className="card mt-6 border-primary p-4" aria-labelledby="h-replies">

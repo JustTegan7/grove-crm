@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contactedStage, inboundLeadInput, inboundNote, inboundTask, isFreshTimestamp, cleanAttribution, inboundBusinessName, type StageDef } from "./index";
+import { claimTask, contactedStage, inboundLeadInput, inboundNote, inboundTask, isFreshTimestamp, cleanAttribution, inboundBusinessName, type StageDef } from "./index";
 
 const stage = (id: string, position: number, group: StageDef["group"], cadenceBehavior: StageDef["cadenceBehavior"]): StageDef => ({
   id, key: id, label: id, position, color: "#000", group, cadenceBehavior, checkinDays: null, resurfaceDays: null, clearsTasks: false, isDefaultNew: false,
@@ -53,5 +53,10 @@ describe("inbound leads", () => {
     expect(note).toContain("Message: Need a site");
     expect(note).toContain("utm_campaign: jan");
     expect(note).not.toContain("—");
+  });
+
+  it("gives the claimer a call task, or email when there is no phone", () => {
+    expect(claimTask({ name: "Moon Dragon", contactName: "Sam", phone: "4255550100" }, "u2", "2027-01-05")).toMatchObject({ channel: "call", title: "Demo request: call Sam", ownerId: "u2", dueDate: "2027-01-05" });
+    expect(claimTask({ name: "Moon Dragon", contactName: null, phone: null }, "u2", "2027-01-05").title).toBe("Demo request: email Moon Dragon");
   });
 });

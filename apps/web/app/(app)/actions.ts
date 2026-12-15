@@ -45,6 +45,9 @@ export async function moveStageAction(id: string, stageId: string) {
 export async function assignOwnerAction(id: string, ownerId: string) {
   return run((ctx) => contacts.assignOwner(ctx, { id, ownerId }));
 }
+export async function claimLeadAction(id: string) {
+  return run((ctx) => contacts.claimContact(ctx, { id }));
+}
 export async function markRepliedAction(id: string) {
   return run((ctx) => contacts.markReplied(ctx, { id }));
 }

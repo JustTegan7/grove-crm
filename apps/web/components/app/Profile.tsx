@@ -1,5 +1,6 @@
 "use client";
 
+import { ClaimButton } from "./ClaimButton";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { TIERS, extractLinks, mapSearchHref, webHref } from "@grove/core";
@@ -22,6 +23,8 @@ export type ProfileContact = {
   source: string | null;
   stageId: string;
   ownerId: string;
+  /** A website lead nobody has claimed yet. */
+  unclaimed?: boolean;
   contactName: string | null;
   contactRole: string | null;
   phone: string | null;
@@ -65,6 +68,11 @@ export function ProfileActions({
         </div>
         <div>
           <label className="label" htmlFor="pf-owner">Owner</label>
+          {contact.unclaimed && (
+            <p className="mb-1 flex items-center gap-2 text-sm font-semibold">
+              Unclaimed website lead <ClaimButton id={contact.id} name={contact.name} />
+            </p>
+          )}
           <select id="pf-owner" className="input" value={contact.ownerId} disabled={pending} onChange={(e) => act(() => assignOwnerAction(contact.id, e.target.value))}>
             {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>

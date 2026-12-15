@@ -99,3 +99,15 @@ export function inboundTask(lead: InboundLead, ownerId: string, today: Ymd, repe
     ownerId,
   };
 }
+
+/** The task the person who claims a website lead gets, due the day they claim it. */
+export function claimTask(c: { name: string; contactName: string | null; phone: string | null }, ownerId: string, today: Ymd): NewTask {
+  return {
+    kind: "manual",
+    channel: c.phone ? "call" : "email",
+    title: `Demo request: ${c.phone ? "call" : "email"} ${c.contactName ?? c.name}`,
+    dueDate: today,
+    cadenceStepId: null,
+    ownerId,
+  };
+}

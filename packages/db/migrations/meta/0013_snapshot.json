@@ -1,5 +1,5 @@
 {
-  "id": "f9464378-d2c4-442a-ba5e-c831c92ad390",
+  "id": "7664cf74-4276-4168-bdeb-2745edd97f1d",
   "prevId": "95a55957-7b56-41da-9860-f33e9116cecb",
   "version": "7",
   "dialect": "postgresql",
@@ -680,6 +680,13 @@
           "notNull": true,
           "default": true
         },
+        "unclaimed": {
+          "name": "unclaimed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "last_activity_at": {
           "name": "last_activity_at",
           "type": "timestamp with time zone",
@@ -774,6 +781,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "contacts_ws_unclaimed": {
+          "name": "contacts_ws_unclaimed",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"contacts\".\"unclaimed\" and \"contacts\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
