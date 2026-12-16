@@ -1,6 +1,6 @@
 import "server-only";
-import { and, asc, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { activities, contacts, tasks } from "@grove/db";
+import { and, asc, desc, eq, ilike, isNotNull, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { activities, contacts, tasks, user } from "@grove/db";
 import {
   addDays,
   claimTask,
@@ -18,6 +18,7 @@ import {
   type CreateContactInput,
   type LeadFilters,
   type MissingField,
+  UNCLAIMED_OWNER,
 } from "@grove/core";
 import { z } from "zod";
 import { db } from "../db";
@@ -75,7 +76,9 @@ export async function listContacts(ctx: Ctx, f: Partial<LeadFilters> = {}) {
     conds.push(or(ilike(contacts.name, q), ilike(contacts.niche, q), ilike(contacts.contactName, q), ilike(contacts.phone, q), ilike(contacts.email, q), ilike(contacts.address, q))!);
   }
   if (f.stageId) conds.push(eq(contacts.stageId, f.stageId));
-  if (f.ownerId) conds.push(eq(contacts.ownerId, f.ownerId));
+  if (f.ownerId === UNCLAIMED_OWNER) conds.push(eq(contacts.unclaimed, true));
+  else if (f.ownerId) conds.push(and(eq(contacts.ownerId, f.ownerId), eq(contacts.unclaimed, false))!);
+  if (f.city) conds.push(eq(contacts.city, f.city));
   if (f.tier) conds.push(eq(contacts.tier, f.tier));
   if (f.missing?.length) {
     const parts = f.missing.map((m) => missingCond[m]);
@@ -86,8 +89,13 @@ export async function listContacts(ctx: Ctx, f: Partial<LeadFilters> = {}) {
   if (f.followUp === "overdue") conds.push(sql`${nextDue} < ${ctx.today}`);
   if (f.followUp === "today") conds.push(sql`${nextDue} = ${ctx.today}`);
   if (f.followUp === "week") conds.push(sql`${nextDue} between ${ctx.today} and ${addDays(ctx.today, 6)}`);
+  const ownerName = sql`(select ${user.name} from ${user} where ${user.id} = ${contacts.ownerId})`;
   const order =
-    f.sort === "name" ? asc(contacts.name) : f.sort === "recent" ? sql`${contacts.createdAt} desc` : sql`${nextDue} asc nulls last`;
+    f.sort === "name" ? asc(contacts.name)
+    : f.sort === "recent" ? sql`${contacts.createdAt} desc`
+    : f.sort === "city" ? sql`${contacts.city} asc nulls last`
+    : f.sort === "owner" ? sql`${contacts.unclaimed} desc, ${ownerName} asc`
+    : sql`${nextDue} asc nulls last`;
   return db()
     .select({
       id: contacts.id,
@@ -98,6 +106,7 @@ export async function listContacts(ctx: Ctx, f: Partial<LeadFilters> = {}) {
       phone: contacts.phone,
       email: contacts.email,
       address: contacts.address,
+      city: contacts.city,
       website: contacts.website,
       siteUrl: contacts.siteUrl,
       social: contacts.social,
@@ -324,5 +333,15 @@ export async function claimContact(ctx: Ctx, raw: unknown) {
       .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt))),
   ]);
   return { id, message: fx.message };
+}
+
+/** Areas (cities read from addresses) in this workspace with how many businesses each has, A to Z. */
+export async function listAreas(ctx: Ctx) {
+  return db()
+    .select({ city: contacts.city, count: sql<number>`count(*)::int` })
+    .from(contacts)
+    .where(and(...baseConds(ctx), isNotNull(contacts.city)))
+    .groupBy(contacts.city)
+    .orderBy(asc(contacts.city));
 }
 

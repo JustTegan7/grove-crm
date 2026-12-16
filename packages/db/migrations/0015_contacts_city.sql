@@ -1,0 +1,2 @@
+ALTER TABLE "contacts" ADD COLUMN "city" text GENERATED ALWAYS AS (initcap(lower(btrim(substring(address from '(?i)([^,]+),\s*[A-Z]{2}(\s|,|$)'))))) STORED;--> statement-breakpoint
+CREATE INDEX "contacts_ws_city" ON "contacts" USING btree ("workspace_id","city");
