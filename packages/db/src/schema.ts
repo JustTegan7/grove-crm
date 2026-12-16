@@ -185,6 +185,8 @@ export const contacts = pgTable(
     cadenceStartedOn: date("cadence_started_on", { mode: "string" }),
     /** Off means this business's email steps stay manual even when the workspace sends automatically. */
     autoEmail: boolean("auto_email").notNull().default(true),
+    /** Website demo requests wait here until a teammate claims them. ownerId holds a placeholder owner meanwhile. */
+    unclaimed: boolean("unclaimed").notNull().default(false),
     lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
     stageChangedAt: timestamp("stage_changed_at", { withTimezone: true }).notNull().defaultNow(),
     createdBy: text("created_by").references(() => user.id),
@@ -194,6 +196,7 @@ export const contacts = pgTable(
     index("contacts_ws_stage").on(t.workspaceId, t.stageId),
     index("contacts_owner").on(t.ownerId),
     index("contacts_ws_updated").on(t.workspaceId, t.updatedAt),
+    index("contacts_ws_unclaimed").on(t.workspaceId, t.createdAt).where(sql`${t.unclaimed} and ${t.deletedAt} is null`),
   ],
 );
 

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } 
 import { activities, contacts, tasks } from "@grove/db";
 import {
   addDays,
+  claimTask,
   assignOwnerInput,
   createContactInput,
   idInput,
@@ -29,7 +30,7 @@ export class NotFoundError extends Error {}
 
 /** Rows this member may see. Hidden rows are treated as not found so their existence is not revealed. */
 export function visibleContacts(ctx: Ctx) {
-  return canSeeAll(ctx) ? undefined : eq(contacts.ownerId, ctx.userId);
+  return canSeeAll(ctx) ? undefined : or(eq(contacts.ownerId, ctx.userId), eq(contacts.unclaimed, true));
 }
 
 async function getRow(ctx: Ctx, id: string) {
@@ -102,6 +103,7 @@ export async function listContacts(ctx: Ctx, f: Partial<LeadFilters> = {}) {
       social: contacts.social,
       stageId: contacts.stageId,
       ownerId: contacts.ownerId,
+      unclaimed: contacts.unclaimed,
       tier: contacts.tier,
       autoEmail: contacts.autoEmail,
       nextDue,
@@ -225,7 +227,7 @@ export async function assignOwner(ctx: Ctx, raw: unknown) {
     .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt)));
   const at = new Date();
   await db().batch([
-    db().update(contacts).set({ ownerId, updatedAt: at }).where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id))),
+    db().update(contacts).set({ ownerId, unclaimed: false, updatedAt: at }).where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id))),
     // Open tasks follow the record's owner.
     db()
       .update(tasks)
@@ -293,3 +295,34 @@ export async function findDuplicates(ctx: Ctx, raw: unknown) {
     return { id: hidden ? `hidden-${r.id.slice(0, 8)}` : r.id, name: hidden ? "A teammate's business" : r.name, reason, hidden };
   });
 }
+
+/** Website demo requests nobody has claimed yet, oldest first. Every member sees them. */
+export async function listUnclaimed(ctx: Ctx) {
+  return db()
+    .select({ id: contacts.id, name: contacts.name, contactName: contacts.contactName, source: contacts.source, createdAt: contacts.createdAt })
+    .from(contacts)
+    .where(and(eq(contacts.workspaceId, ctx.workspace.id), eq(contacts.unclaimed, true), isNull(contacts.deletedAt)))
+    .orderBy(asc(contacts.createdAt))
+    .limit(50);
+}
+
+/** First one wins: the claimer becomes the owner, open tasks follow, and they get a task due today. */
+export async function claimContact(ctx: Ctx, raw: unknown) {
+  const { id } = idInput.parse(raw);
+  const [row] = await db()
+    .update(contacts)
+    .set({ unclaimed: false, ownerId: ctx.userId, updatedAt: new Date() })
+    .where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id), eq(contacts.unclaimed, true), isNull(contacts.deletedAt)))
+    .returning();
+  if (!row) throw new Error("Someone already claimed this lead.");
+  const open = await openTasksFor(ctx, id);
+  const fx = { createTasks: open.length ? [] : [claimTask(row, ctx.userId, ctx.today)], cancelTaskIds: [], contactPatch: {}, activities: [{ type: "system" as const, body: `Claimed by ${ctx.name}` }], message: "Lead claimed. It is yours." };
+  await applyEffects(ctx, id, fx, [
+    db()
+      .update(tasks)
+      .set({ ownerId: ctx.userId })
+      .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt))),
+  ]);
+  return { id, message: fx.message };
+}
+
