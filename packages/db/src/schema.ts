@@ -170,6 +170,8 @@ export const contacts = pgTable(
     social: text("social"),
     /** One line street address. Used for the map. */
     address: text("address"),
+    /** Area for filtering and sorting: the city read from the address ("..., Everett, WA 98201" -> "Everett"). Fix the address to fix it. */
+    city: text("city").generatedAlwaysAs(sql`initcap(lower(btrim(substring(address from '(?i)([^,]+),\\s*[A-Z]{2}(\\s|,|$)'))))`),
     /** Map coordinates for `address`. Valid only while geocodedAddress equals address. */
     lat: doublePrecision("lat"),
     lng: doublePrecision("lng"),
@@ -196,6 +198,7 @@ export const contacts = pgTable(
     index("contacts_ws_stage").on(t.workspaceId, t.stageId),
     index("contacts_owner").on(t.ownerId),
     index("contacts_ws_updated").on(t.workspaceId, t.updatedAt),
+    index("contacts_ws_city").on(t.workspaceId, t.city),
     index("contacts_ws_unclaimed").on(t.workspaceId, t.createdAt).where(sql`${t.unclaimed} and ${t.deletedAt} is null`),
   ],
 );
