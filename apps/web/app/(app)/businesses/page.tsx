@@ -201,7 +201,7 @@ export default async function BusinessesPage({ searchParams }: { searchParams: P
                         </span>
                       )}
                     </td>
-                    <td className="hidden px-4 py-3 text-muted sm:table-cell">{m?.name}</td>
+                    <td className="hidden px-4 py-3 text-muted sm:table-cell">{r.unclaimed ? "Unclaimed" : m?.name}</td>
                     <td className="px-4 py-3">{r.nextDue ? <DuePill due={r.nextDue} today={ctx.today} /> : <span className="text-xs text-muted">None</span>}</td>
                   </tr>
                 );

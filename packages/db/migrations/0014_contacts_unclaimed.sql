@@ -1,0 +1,2 @@
+ALTER TABLE "contacts" ADD COLUMN "unclaimed" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE INDEX "contacts_ws_unclaimed" ON "contacts" USING btree ("workspace_id","created_at") WHERE "contacts"."unclaimed" and "contacts"."deleted_at" is null;

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { contacts, inboundLeads, memberships, tasks, user, workspaces } from "@grove/db";
 import {
@@ -31,16 +31,17 @@ export class InboundSetupError extends Error {}
 export const DEFAULT_INBOUND_OWNER = "tegan@evergreendigitalco.com";
 
 /**
- * Website leads have no signed-in member, so they act as the lead owner in the Evergreen workspace:
- * GROVE_INBOUND_WORKSPACE_ID (or the first workspace, as Grove Lite uses) and GROVE_INBOUND_OWNER_EMAIL.
+ * Website leads have no signed-in member. They go to the workspace in GROVE_INBOUND_WORKSPACE_ID (required, so a
+ * second workspace never catches them) and act as GROVE_INBOUND_OWNER_EMAIL, who is also the placeholder owner
+ * of a lead until someone claims it.
  */
 export async function inboundCtx(now: Date): Promise<Ctx> {
-  const wsId = process.env.GROVE_INBOUND_WORKSPACE_ID;
+  const wsId = process.env.GROVE_INBOUND_WORKSPACE_ID?.trim();
+  if (!wsId || !/^[0-9a-f-]{36}$/i.test(wsId)) throw new InboundSetupError("Inbound leads: GROVE_INBOUND_WORKSPACE_ID is not set.");
   const [ws] = await db()
     .select()
     .from(workspaces)
-    .where(wsId ? and(eq(workspaces.id, wsId), isNull(workspaces.deletedAt)) : isNull(workspaces.deletedAt))
-    .orderBy(asc(workspaces.createdAt))
+    .where(and(eq(workspaces.id, wsId), isNull(workspaces.deletedAt)))
     .limit(1);
   if (!ws) throw new InboundSetupError("Inbound leads: workspace not found.");
 
@@ -75,7 +76,7 @@ async function findRecentMatch(ctx: Ctx, lead: InboundLead, now: Date) {
   if (!same.length) return null;
   const recentInbound = sql`exists (select 1 from ${inboundLeads} where ${inboundLeads.contactId} = ${contacts.id} and ${inboundLeads.createdAt} >= ${since})`;
   const [row] = await db()
-    .select({ id: contacts.id })
+    .select({ id: contacts.id, ownerId: contacts.ownerId, unclaimed: contacts.unclaimed })
     .from(contacts)
     .where(and(eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt), or(...same), or(gte(contacts.createdAt, since), recentInbound)))
     .orderBy(desc(contacts.createdAt))
@@ -92,8 +93,8 @@ export interface InboundResult {
 }
 
 /**
- * One demo request from the website. A new business lands in the contacted stage (looked up by stage fields)
- * with automatic emails off and no cadence, plus a task due today. A repeat within 30 days logs a note instead.
+ * One demo request from the website. A new business lands unclaimed in the contacted stage (looked up by stage
+ * fields) with automatic emails off and no cadence. A repeat within 30 days logs a note on the existing business.
  * The Idempotency-Key is claimed first so a retried request never creates a second business.
  */
 export async function createInboundLead(ctx: Ctx, raw: unknown, key: unknown, now = new Date()): Promise<InboundResult> {
@@ -138,12 +139,15 @@ export async function createInboundLead(ctx: Ctx, raw: unknown, key: unknown, no
     if (match) {
       const fx = noEffects();
       fx.activities.push({ type: "note", body: inboundNote(lead, true) });
-      const [open] = await db()
+      // Still unclaimed: it is already waiting in the unclaimed list, so only the note is added.
+      const [open] = match.unclaimed
+        ? [{ id: "unclaimed" }]
+        : await db()
         .select({ id: tasks.id })
         .from(tasks)
         .where(and(eq(tasks.workspaceId, ctx.workspace.id), eq(tasks.contactId, match.id), isNull(tasks.doneAt), isNull(tasks.deletedAt), gte(tasks.dueDate, addDays(ctx.today, -INBOUND_DEDUPE_DAYS))))
         .limit(1);
-      if (!open) fx.createTasks.push(inboundTask(lead, ctx.userId, ctx.today, true));
+      if (!open) fx.createTasks.push(inboundTask(lead, match.ownerId, ctx.today, true));
       await applyEffects(ctx, match.id, fx, [db().update(inboundLeads).set({ contactId: match.id, repeat: true }).where(eq(inboundLeads.id, claim.id))]);
       return { contactId: match.id, created: false, repeat: true, replayed: false };
     }
@@ -166,6 +170,7 @@ export async function createInboundLead(ctx: Ctx, raw: unknown, key: unknown, no
         stageId: stage.id,
         ownerId: ctx.userId,
         autoEmail: false,
+        unclaimed: true,
         createdBy: ctx.userId,
       })
       .returning();
@@ -175,7 +180,7 @@ export async function createInboundLead(ctx: Ctx, raw: unknown, key: unknown, no
     fx.contactPatch = { ...fx.contactPatch, cadenceActive: false };
     fx.activities.unshift({ type: "system", body: `Added to ${stage.label} from a website demo request` });
     fx.activities.push({ type: "note", body: inboundNote(lead, false) });
-    fx.createTasks.push(inboundTask(lead, ctx.userId, ctx.today, false));
+    // No task yet: the lead waits in Unclaimed leads on Today, and whoever claims it gets the task.
     await applyEffects(ctx, row.id, fx, [db().update(inboundLeads).set({ contactId: row.id }).where(eq(inboundLeads.id, claim.id))]);
     return { contactId: row.id, created: true, repeat: false, replayed: false };
   } catch (e) {
