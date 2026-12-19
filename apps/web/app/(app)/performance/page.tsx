@@ -63,6 +63,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <Link className="btn btn-ghost" href={`/performance?${q(prevWeek)}`}>Previous week</Link>
           {r.from !== thisWeek.from || r.to !== thisWeek.to ? <Link className="btn btn-ghost" href="/performance">This week</Link> : null}
           {nextWeek.from <= thisWeek.from && <Link className="btn btn-ghost" href={`/performance?${q(nextWeek)}`}>Next week</Link>}
+          {canSeeAll && <Link className="btn btn-soft" href="/reviews">Meeting reviews</Link>}
         </nav>
       </div>
 

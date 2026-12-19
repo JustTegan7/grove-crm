@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as schema from "./schema";
-import { activities, contacts, memberGoals, memberships, pipelineStages, tasks, user, workspaces } from "./schema";
+import { activities, contacts, meetingCommitments, meetingReviews, memberGoals, memberships, pipelineStages, tasks, user, workspaces } from "./schema";
 
 // Runs every migration against a real (in-process) Postgres, then checks the rules activity tracking relies on.
 
@@ -160,5 +160,26 @@ describe("team performance (0017)", () => {
     await db.insert(memberGoals).values({ ...goal, weeklyTarget: 25 });
     const live = await db.select().from(memberGoals).where(and(eq(memberGoals.userId, "u1"), isNull(memberGoals.deletedAt)));
     expect(live.map((g) => g.weeklyTarget)).toEqual([25]);
+  });
+});
+
+describe("meeting reviews (0018)", () => {
+  it("allow one live review per workspace per week", async () => {
+    const r = { workspaceId: WS1, weekFrom: "2026-12-14", weekTo: "2026-12-20" };
+    await db.insert(meetingReviews).values(r).onConflictDoNothing();
+    await db.insert(meetingReviews).values(r).onConflictDoNothing();
+    await db.insert(meetingReviews).values({ ...r, workspaceId: WS2 }).onConflictDoNothing();
+    const rows = await db.select().from(meetingReviews).where(eq(meetingReviews.weekFrom, "2026-12-14"));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((x) => x.workspaceId === WS1)?.memberNotes).toEqual({});
+  });
+
+  it("keep a commitment when its task is deleted, with the link cleared", async () => {
+    const [rev] = await db.select().from(meetingReviews).where(eq(meetingReviews.workspaceId, WS1));
+    const [t] = await db.insert(tasks).values({ workspaceId: WS1, kind: "manual", title: "Book 5 demos", dueDate: "2026-12-25", ownerId: "u1" }).returning();
+    const [c] = await db.insert(meetingCommitments).values({ workspaceId: WS1, reviewId: rev.id, userId: "u1", text: "Book 5 demos", dueDate: "2026-12-25", taskId: t.id }).returning();
+    await db.delete(tasks).where(eq(tasks.id, t.id));
+    const [after] = await db.select().from(meetingCommitments).where(eq(meetingCommitments.id, c.id));
+    expect(after.taskId).toBeNull();
   });
 });

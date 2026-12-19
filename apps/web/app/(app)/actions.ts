@@ -16,6 +16,7 @@ import * as cadence from "../../lib/services/cadence";
 import * as autoEmail from "../../lib/services/autoEmail";
 import * as replies from "../../lib/services/replies";
 import * as performance from "../../lib/services/performance";
+import * as reviews from "../../lib/services/reviews";
 
 // Thin wrappers: build ctx, call a service, refresh the pages.
 export type ActionResult = { ok: true; message: string; id?: string; undo?: string } | { ok: false; error: string };
@@ -142,4 +143,20 @@ export async function checkRepliesNowAction() {
 
 export async function setGoalsAction(input: { userId: string; goals: { metric: string; target: number }[] }) {
   return run((ctx) => performance.setGoals(ctx, input));
+}
+
+export async function startReviewAction(day: string) {
+  return run((ctx) => reviews.startReview(ctx, { day }));
+}
+export async function saveReviewAction(input: { id: string; notes?: string; blockers?: string; memberNotes?: Record<string, string> }) {
+  return run((ctx) => reviews.saveReview(ctx, input));
+}
+export async function addCommitmentAction(input: { reviewId: string; userId: string; text: string; dueDate: string }) {
+  return run((ctx) => reviews.addCommitment(ctx, input));
+}
+export async function removeCommitmentAction(id: string) {
+  return run((ctx) => reviews.removeCommitment(ctx, { id }));
+}
+export async function completeReviewAction(id: string) {
+  return run((ctx) => reviews.completeReview(ctx, { id }));
 }
