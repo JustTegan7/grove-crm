@@ -26,6 +26,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { canSeeAll, requireRole, type Ctx } from "./ctx";
 import { activityRow, applyEffects, openTasksFor, toState } from "./effects";
+import { onSigned } from "./workflows";
 import { loadMembers, loadStages, loadSteps } from "./workspace";
 import { makeUndo, snapshot, undoForEffects } from "./undo";
 
@@ -228,8 +229,15 @@ export async function moveStage(ctx: Ctx, raw: unknown) {
   if (!from || !to) throw new Error("Unknown stage.");
   const fx = onStageChange({ contact: toState(row), from, to, openTasks, steps, today: ctx.today });
   if (from.id === to.id) return { message: "" };
-  const applied = await applyEffects(ctx, id, fx);
-  return { message: fx.message, undo: undoForEffects(ctx, row, applied, fx.cancelTaskIds) };
+  // Becoming a client starts onboarding in the fulfillment workflow. Undo takes it back with the stage.
+  const wf = await onSigned(ctx, row, from, to);
+  if (wf) {
+    fx.createTasks.push(...wf.adv.createTasks);
+    fx.activities.push(...wf.adv.activities);
+    if (wf.adv.createTasks.length) fx.message = `${fx.message} Onboarding started.`.trim();
+  }
+  const applied = await applyEffects(ctx, id, fx, wf?.extra ?? [], wf?.adv.after ?? []);
+  return { message: fx.message, undo: undoForEffects(ctx, row, applied, fx.cancelTaskIds, wf ? { workflow: wf.undo } : {}) };
 }
 
 export async function markReplied(ctx: Ctx, raw: unknown) {
@@ -248,7 +256,7 @@ export async function assignOwner(ctx: Ctx, raw: unknown) {
   const open = await db()
     .select({ id: tasks.id, ownerId: tasks.ownerId })
     .from(tasks)
-    .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt)));
+    .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt), eq(tasks.followsOwner, true)));
   if (ownerId === row.ownerId && !row.unclaimed) return { message: "Owner updated." };
   const at = new Date();
   const name = (await loadMembers(ctx.workspace.id)).find((m) => m.id === ownerId)?.name ?? "a teammate";
@@ -258,11 +266,11 @@ export async function assignOwner(ctx: Ctx, raw: unknown) {
   ];
   await db().batch([
     db().update(contacts).set({ ownerId, unclaimed: false, updatedAt: at }).where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id))),
-    // Open tasks follow the record's owner.
+    // Open tasks follow the record's owner, except tasks given to a set person (a developer's build, say).
     db()
       .update(tasks)
       .set({ ownerId })
-      .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt))),
+      .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt), eq(tasks.followsOwner, true))),
     db().insert(activities).values(events),
   ]);
   return {
@@ -386,7 +394,7 @@ export async function claimContact(ctx: Ctx, raw: unknown) {
     db()
       .update(tasks)
       .set({ ownerId: ctx.userId })
-      .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt))),
+      .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt), eq(tasks.followsOwner, true))),
   ]);
   return { id, message: fx.message };
 }

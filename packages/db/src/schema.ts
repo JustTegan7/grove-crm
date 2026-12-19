@@ -220,6 +220,13 @@ export const tasks = pgTable(
     /** Set when the automatic sender picks the task up, so it is never sent twice. */
     autoSentAt: timestamp("auto_sent_at", { withTimezone: true }),
     ownerId: text("owner_id").notNull().references(() => user.id),
+    /** True for tasks that move when the business changes owner. Workflow tasks given to a set person are false. */
+    followsOwner: boolean("follows_owner").notNull().default(true),
+    /** Set when someone marks the task blocked. It stays open and on their list. */
+    blockedReason: text("blocked_reason"),
+    /** The fulfillment workflow step this task carries out, if any. */
+    workflowRunId: uuid("workflow_run_id"),
+    workflowStepKey: text("workflow_step_key"),
     /** Who actually pressed Done. Null for automatic completions and for tasks finished before this was tracked. */
     completedBy: text("completed_by").references(() => user.id),
     createdBy: text("created_by").references(() => user.id),
@@ -230,6 +237,7 @@ export const tasks = pgTable(
     index("tasks_contact").on(t.contactId),
     index("tasks_ws_updated").on(t.workspaceId, t.updatedAt),
     index("tasks_ws_done").on(t.workspaceId, t.doneAt).where(sql`${t.doneAt} is not null and ${t.deletedAt} is null`),
+    index("tasks_workflow_run").on(t.workflowRunId),
   ],
 );
 
@@ -506,4 +514,60 @@ export const meetingCommitments = pgTable(
     ...stamps,
   },
   (t) => [index("meeting_commitments_review").on(t.reviewId), index("meeting_commitments_ws_user").on(t.workspaceId, t.userId)],
+);
+
+// Fulfillment workflows. A template is a list of steps with dependencies (validated by workflowDef in @grove/core),
+// owned by the workspace like its stages. A run is one business going through it; each ready step is a task.
+export const workflowTemplates = pgTable(
+  "workflow_templates",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    /** WorkflowDef: phases and steps. */
+    definition: jsonb("definition").notNull(),
+    ...stamps,
+  },
+  (t) => [uniqueIndex("workflow_templates_ws_key").on(t.workspaceId, t.key).where(sql`${t.deletedAt} is null`)],
+);
+
+export const workflowRuns = pgTable(
+  "workflow_runs",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    templateId: uuid("template_id").notNull().references(() => workflowTemplates.id),
+    /** The definition as it was when the run started, so later edits never break a run in progress. */
+    definition: jsonb("definition").notNull(),
+    status: text("status", { enum: ["active", "completed", "cancelled"] }).notNull().default("active"),
+    startedVia: text("started_via", { enum: ["demo", "signed"] }).notNull(),
+    startedBy: text("started_by").references(() => user.id),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    ...stamps,
+  },
+  (t) => [
+    uniqueIndex("workflow_runs_one_active").on(t.contactId).where(sql`${t.status} = 'active' and ${t.deletedAt} is null`),
+    index("workflow_runs_ws").on(t.workspaceId, t.status),
+  ],
+);
+
+export const workflowRunSteps = pgTable(
+  "workflow_run_steps",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    runId: uuid("run_id").notNull().references(() => workflowRuns.id, { onDelete: "cascade" }),
+    stepKey: text("step_key").notNull(),
+    status: text("status", { enum: ["waiting", "ready", "done", "skipped"] }).notNull().default("waiting"),
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    /** The demo or live link given when the step was finished. */
+    url: text("url"),
+    completedBy: text("completed_by").references(() => user.id),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    ...stamps,
+  },
+  (t) => [uniqueIndex("workflow_run_steps_run_key").on(t.runId, t.stepKey), index("workflow_run_steps_task").on(t.taskId)],
 );

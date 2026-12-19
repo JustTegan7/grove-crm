@@ -62,8 +62,11 @@ export const ACTION_LABELS: Record<ActivityAction, string> = {
 export const LOGGABLE_ACTIONS = ["call", "text", "email", "visit", "meeting", "note", "demo.completed", "client.onboarded", "site.launched", "other"] as const;
 export type LoggableAction = (typeof LOGGABLE_ACTIONS)[number];
 
-/** Actions that are something the other side did, so they never count as anyone's work. */
-const NOT_PERSONAL: ReadonlySet<ActivityAction> = new Set(["reply.received", "demo.requested"]);
+/**
+ * Actions that are something the other side did, so they never count as anyone's work. A website demo request is
+ * automated, so it is already left out; a teammate pressing Request demo is their work.
+ */
+const NOT_PERSONAL: ReadonlySet<ActivityAction> = new Set(["reply.received"]);
 
 export interface TrackedEvent {
   action: string | null;

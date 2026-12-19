@@ -59,6 +59,12 @@ export interface NewTask {
   dueDate: Ymd;
   cadenceStepId: string | null;
   ownerId: string;
+  /** Optional extras for workflow tasks. The id is set when a step row must point at the task in the same write. */
+  id?: string;
+  note?: string | null;
+  followsOwner?: boolean;
+  workflowRunId?: string;
+  workflowStepKey?: string;
 }
 
 export interface EffectActivity {

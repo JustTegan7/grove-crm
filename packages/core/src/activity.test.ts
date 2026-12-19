@@ -23,7 +23,8 @@ describe("countsAsPersonal", () => {
   });
   it("does not credit what the other side did", () => {
     expect(countsAsPersonal({ ...human, action: "reply.received" })).toBe(false);
-    expect(countsAsPersonal({ ...human, action: "demo.requested" })).toBe(false);
+    expect(countsAsPersonal({ ...human, action: "demo.requested", origin: "automated", actorId: null })).toBe(false);
+    expect(countsAsPersonal({ ...human, action: "demo.requested" })).toBe(true);
   });
   it("labels every action", () => {
     for (const a of ACTIVITY_ACTIONS) expect(ACTION_LABELS[a]).toBeTruthy();
