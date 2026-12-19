@@ -260,3 +260,9 @@ The iPhone app comes after the web app. These choices cost little now and a lot 
 - **Duplicates:** same email or phone (last 10 digits) on a business added, or that asked for a demo, in the last 30 days logs a "Requested a demo again" note on it instead of a new business. If it is already claimed, its owner also gets a task due today unless one is open; if still unclaimed it just stays in the list. Older matches create a new business, as asked.
 - **Idempotency:** the key is claimed first (unique per workspace). A repeat returns the first result with `replayed: true`; a repeat while the first is still running gets 409. If handling fails the claim is removed so the site can retry.
 - Responses: 201 created, 200 repeat or replay, 400 bad body, 401 bad or stale signature, 409 in progress, 413 too large, 503 not set up.
+
+## Businesses list: filters, area and sorting (Dec 2026)
+- **One clean row:** search, sort (submits on change) and a Filters button. The button opens a panel with Stage, Owner, Area and Plan, plus the Follow-up and Missing chips. Active filters show under the row as removable pills with Clear all. Chip clicks keep the panel open (`panel=1`).
+- **Area is the city read from the address**, a generated column `contacts.city` (migration 0015): the text before ", WA" (any two-letter state, any case), title-cased. It updates itself whenever the address changes, from any source (app, import, phone app, website leads). To fix a wrong area, fix the address. Addresses without a city and state have no area.
+- **Owner filter** is shown to anyone who can see the whole team, with an Unclaimed option. Filtering by a person leaves out unclaimed leads that only hold them as the placeholder owner.
+- **Sorts:** Next follow-up (default), Name, Newest, Area A to Z, Owner (unclaimed first, then by name).

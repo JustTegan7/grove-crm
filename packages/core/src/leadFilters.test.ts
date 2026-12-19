@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clearSmartFilters, hasSmartFilters, leadFiltersQuery, parseLeadFilters, toggleMissing } from "./leadFilters";
+import { activeFilterCount, clearSmartFilters, hasSmartFilters, leadFiltersQuery, parseLeadFilters, toggleMissing } from "./leadFilters";
 
 describe("lead filters", () => {
   it("parses comma lists and repeated params, dropping unknown values", () => {
@@ -29,5 +29,14 @@ describe("lead filters", () => {
     expect(hasSmartFilters(f)).toBe(true);
     expect(toggleMissing(f, "address").missing).toEqual([]);
     expect(clearSmartFilters({ ...f, followUp: "none" })).toEqual({ q: "auto", sort: "next", missing: [], match: "all", pinNotFound: false });
+  });
+
+  it("parses area, owner unclaimed and the new sorts, and round-trips them", () => {
+    const f = parseLeadFilters({ area: "Mill Creek", owner: "unclaimed", sort: "city" });
+    expect(f).toMatchObject({ city: "Mill Creek", ownerId: "unclaimed", sort: "city" });
+    expect(parseLeadFilters({ sort: "owner" }).sort).toBe("owner");
+    expect(parseLeadFilters({ sort: "nope" }).sort).toBe("next");
+    expect(leadFiltersQuery(f)).toBe("?owner=unclaimed&area=Mill+Creek&sort=city");
+    expect(activeFilterCount({ ...f, missing: ["phone"], pinNotFound: true })).toBe(4);
   });
 });
