@@ -15,6 +15,8 @@ import { ChannelIcon } from "../../../../components/app/Icons";
 import { FilesBox } from "../../../../components/app/FilesBox";
 import { listFiles } from "../../../../lib/services/files";
 import { addDays } from "@grove/core";
+import { getRunView } from "../../../../lib/services/workflows";
+import { WorkflowPanel } from "../../../../components/app/WorkflowPanel";
 
 export const metadata: Metadata = { title: "Business" };
 
@@ -34,6 +36,8 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
   const { contact: c, openTasks, history } = data;
   const [stages, steps, members, files, autoOn, replies, canSend, templates] = await Promise.all([loadStages(ctx.workspace.id), loadSteps(ctx.workspace.id), loadMembers(ctx.workspace.id), listFiles(ctx, c.id), workspaceAutoEmail(ctx), listRepliesFor(ctx, c.id), canSendEmail(ctx), listMessageTemplates(ctx)]);
   const emailOptions = canSend && c.email ? await emailOptionsFor(ctx, c, templates) : [];
+  const workflow = await getRunView(ctx, c.id);
+  const urlSteps = new Map((workflow.run?.phases.flatMap((p) => p.steps) ?? []).filter((s) => s.taskId && s.requiresUrl).map((s) => [s.taskId!, s.requiresUrl]));
   const stage = stages.find((s) => s.id === c.stageId);
   const nextStepId = openTasks.find((t) => t.kind === "followup")?.cadenceStepId;
   const owner = members.find((m) => m.id === c.ownerId);
@@ -111,7 +115,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
                     key={t.id}
                     showBusiness={false}
                     today={ctx.today}
-                    task={{ id: t.id, kind: t.kind, channel: t.channel, title: t.title, note: t.note, dueDate: t.dueDate, done: false, contactId: c.id, contactName: c.name, contactPhone: c.phone }}
+                    task={{ id: t.id, kind: t.kind, channel: t.channel, title: t.title, note: t.note, dueDate: t.dueDate, done: false, contactId: c.id, contactName: c.name, contactPhone: c.phone, owner: members.find((m) => m.id === t.ownerId), blockedReason: t.blockedReason, workflow: Boolean(t.workflowRunId), needsUrl: urlSteps.get(t.id) ?? null }}
                   />
                 ))}
               </ul>
@@ -143,6 +147,15 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
               </ol>
             </section>
           )}
+
+          <WorkflowPanel
+            contactId={c.id}
+            run={workflow.run}
+            available={workflow.available}
+            members={members.map((m) => ({ id: m.id, name: m.name }))}
+            canManage={ctx.role !== "salesperson"}
+            canAssign={ctx.role !== "salesperson"}
+          />
 
           <FilesBox
             contactId={c.id}

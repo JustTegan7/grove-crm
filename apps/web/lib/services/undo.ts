@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { activities, contacts, tasks } from "@grove/db";
+import { activities, contacts, tasks, workflowRunSteps, workflowRuns } from "@grove/db";
 import { db } from "../db";
 import type { Ctx } from "./ctx";
 import type { Applied } from "./effects";
@@ -39,8 +39,27 @@ const plan = z.object({
   reopenTaskId: z.string().uuid().optional(),
   taskDue: z.object({ id: z.string().uuid(), dueDate: z.string() }).optional(),
   taskEdit: z.object({ id: z.string().uuid(), title: z.string(), note: z.string().nullable(), dueDate: z.string() }).optional(),
-  taskOwners: z.array(z.object({ id: z.string().uuid(), ownerId: z.string() })).default([]),
+  taskOwners: z.array(z.object({ id: z.string().uuid(), ownerId: z.string(), followsOwner: z.boolean().optional() })).default([]),
   activityIds: z.array(z.string().uuid()).default([]),
+  /** Workflow changes to reverse: delete a run this action started, or put run fields and step rows back. */
+  workflow: z
+    .object({
+      runId: z.string().uuid(),
+      deleteRun: z.boolean(),
+      status: z.enum(["active", "completed", "cancelled"]).optional(),
+      signedAt: z.string().nullable().optional(),
+      steps: z.array(
+        z.object({
+          key: z.string(),
+          status: z.enum(["waiting", "ready", "done", "skipped"]),
+          taskId: z.string().uuid().nullable(),
+          url: z.string().nullable(),
+          completedBy: z.string().nullable(),
+          completedAt: z.string().nullable(),
+        }),
+      ),
+    })
+    .optional(),
 });
 export type UndoPlan = z.input<typeof plan>;
 
@@ -155,10 +174,30 @@ export async function applyUndo(ctx: Ctx, token: unknown) {
     queries.push(d.update(tasks).set({ title: e.title, note: e.note, dueDate: e.dueDate }).where(and(eq(tasks.workspaceId, ws), eq(tasks.id, e.id))));
   }
   for (const t of p.taskOwners) {
-    queries.push(d.update(tasks).set({ ownerId: t.ownerId }).where(and(eq(tasks.workspaceId, ws), eq(tasks.id, t.id))));
+    queries.push(d.update(tasks).set(t.followsOwner === undefined ? { ownerId: t.ownerId } : { ownerId: t.ownerId, followsOwner: t.followsOwner }).where(and(eq(tasks.workspaceId, ws), eq(tasks.id, t.id))));
   }
   if (p.activityIds.length) {
     queries.push(d.update(activities).set({ deletedAt: now }).where(and(eq(activities.workspaceId, ws), inArray(activities.id, p.activityIds))));
+  }
+  if (p.workflow) {
+    const w = p.workflow;
+    if (w.deleteRun) {
+      queries.push(d.update(workflowRuns).set({ deletedAt: now, status: "cancelled" }).where(and(eq(workflowRuns.id, w.runId), eq(workflowRuns.workspaceId, ws))));
+    } else {
+      const patch: Partial<typeof workflowRuns.$inferInsert> = {};
+      if (w.status) patch.status = w.status;
+      if (w.status === "active") patch.completedAt = null;
+      if (w.signedAt !== undefined) patch.signedAt = w.signedAt ? new Date(w.signedAt) : null;
+      if (Object.keys(patch).length) queries.push(d.update(workflowRuns).set(patch).where(and(eq(workflowRuns.id, w.runId), eq(workflowRuns.workspaceId, ws))));
+      for (const s of w.steps) {
+        queries.push(
+          d
+            .update(workflowRunSteps)
+            .set({ status: s.status, taskId: s.taskId, url: s.url, completedBy: s.completedBy, completedAt: s.completedAt ? new Date(s.completedAt) : null })
+            .where(and(eq(workflowRunSteps.runId, w.runId), eq(workflowRunSteps.workspaceId, ws), eq(workflowRunSteps.stepKey, s.key))),
+        );
+      }
+    }
   }
   if (!queries.length) return { message: "Nothing to undo." };
   await d.batch(queries as unknown as Parameters<typeof d.batch>[0]);

@@ -42,6 +42,7 @@ export function SideNav({ badge }: { badge: number }) {
 export const WORKSPACE_ITEMS = [
   { href: "/import", label: "Import from CSV", description: "Bring in a spreadsheet", Icon: IconUpload },
   { href: "/cadence", label: "Follow-up cadence", description: "When reminders come up", Icon: IconClock },
+  { href: "/workflow", label: "Fulfillment workflow", description: "Demo to launch steps", Icon: IconTasks },
   { href: "/templates", label: "Message templates", description: "Texts and emails", Icon: IconTemplate },
   { href: "/team", label: "Team and waitlist", description: "People and visibility", Icon: IconTeam },
 ];

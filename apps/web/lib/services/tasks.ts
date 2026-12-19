@@ -2,10 +2,12 @@ import "server-only";
 import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { activities, cadenceSteps, contacts, tasks } from "@grove/db";
-import { addDays, createReminderInput, dedupeKeys, idInput, onComplete, onStageChange, snoozeDate, updateTaskInput } from "@grove/core";
+import { addDays, blockTaskInput, createReminderInput, dedupeKeys, idInput, onComplete, onStageChange, reassignTaskInput, snoozeDate, stepUrlInput, updateTaskInput } from "@grove/core";
 import { z } from "zod";
 import { db } from "../db";
 import { canSeeAll, type Ctx } from "./ctx";
+import { prepareStepDone } from "./workflows";
+import { loadMembers } from "./workspace";
 import { activityRow, applyEffects, openTasksFor, toState } from "./effects";
 import { loadStages, loadSteps } from "./workspace";
 import { makeUndo, undoForEffects } from "./undo";
@@ -20,6 +22,10 @@ const taskCols = {
   doneAt: tasks.doneAt,
   ownerId: tasks.ownerId,
   completedBy: tasks.completedBy,
+  blockedReason: tasks.blockedReason,
+  workflowStepKey: tasks.workflowStepKey,
+  // "demo" or "live" when finishing this workflow step needs a link.
+  needsUrl: sql<"demo" | "live" | null>`(select s->>'requiresUrl' from workflow_runs r, jsonb_array_elements(r.definition->'steps') s where r.id = ${tasks.workflowRunId} and s->>'key' = ${tasks.workflowStepKey} limit 1)`,
   contactId: tasks.contactId,
   contactName: contacts.name,
   contactPhone: contacts.phone,
@@ -38,6 +44,9 @@ export type TaskRow = {
   ownerId: string;
   /** Who pressed Done. Null when Grove completed it, or for tasks finished before this was tracked. */
   completedBy: string | null;
+  blockedReason: string | null;
+  workflowStepKey: string | null;
+  needsUrl: "demo" | "live" | null;
   contactId: string | null;
   contactName: string | null;
   contactPhone: string | null;
@@ -125,10 +134,17 @@ const completedEvent = (t: { id: string; title: string }) => ({
   dedupeKey: dedupeKeys.taskCompleted(t.id),
 });
 
+const completeInput = idInput.extend({ url: z.string().max(2000).optional() });
+
 export async function completeTask(ctx: Ctx, raw: unknown) {
-  const { id } = idInput.parse(raw);
+  const { id, url: rawUrl } = completeInput.parse(raw);
+  const url = rawUrl?.trim() ? stepUrlInput.parse(rawUrl) : undefined;
   const t = await getTask(ctx, id);
-  if (t.doneAt || !(await claimDone(ctx, id))) return { message: "Already done." };
+  if (t.doneAt) return { message: "Already done." };
+  // Workflow steps are checked (a missing link, for one) before anything is written.
+  const wfContact = t.workflowRunId && t.contactId ? (await db().select().from(contacts).where(and(eq(contacts.id, t.contactId), eq(contacts.workspaceId, ctx.workspace.id))))[0] : undefined;
+  const wf = wfContact ? await prepareStepDone(ctx, t, wfContact, url) : null;
+  if (!(await claimDone(ctx, id))) return { message: "Already done." };
 
   try {
     if (!t.contactId) {
@@ -154,12 +170,46 @@ export async function completeTask(ctx: Ctx, raw: unknown) {
       today: ctx.today,
     });
     fx.activities.unshift(completedEvent(t));
-    const applied = await applyEffects(ctx, c.id, fx);
-    return { message: fx.message, undo: undoForEffects(ctx, c, applied, fx.cancelTaskIds, { reopenTaskId: id }) };
+    if (wf) {
+      fx.createTasks.push(...wf.adv.createTasks);
+      fx.activities.push(...wf.adv.activities);
+      fx.message = wf.message;
+    }
+    const applied = await applyEffects(ctx, c.id, fx, wf?.extra ?? [], wf?.adv.after ?? []);
+    return { message: fx.message, undo: undoForEffects(ctx, c, applied, fx.cancelTaskIds, { reopenTaskId: id, ...(wf ? { workflow: wf.undo } : {}) }) };
   } catch (e) {
     await releaseDone(ctx, id);
     throw e;
   }
+}
+
+/** Mark a task blocked with a reason, or clear it with an empty reason. It stays open and on the list. */
+export async function setTaskBlocked(ctx: Ctx, raw: unknown) {
+  const { id, reason } = blockTaskInput.parse(raw);
+  const t = await getTask(ctx, id);
+  if (t.doneAt) throw new Error("That task is already done.");
+  await db().update(tasks).set({ blockedReason: reason || null }).where(and(eq(tasks.id, t.id), eq(tasks.workspaceId, ctx.workspace.id)));
+  return { message: reason ? "Marked blocked." : "No longer blocked." };
+}
+
+/**
+ * Give one task to someone else. Owners and managers can move any task; others can hand off their own. A task moved
+ * by hand stops following the business owner, so a later owner change leaves it with the person chosen here.
+ */
+export async function reassignTask(ctx: Ctx, raw: unknown) {
+  const { id, ownerId } = reassignTaskInput.parse(raw);
+  const t = await getTask(ctx, id);
+  if (ctx.role === "salesperson" && t.ownerId !== ctx.userId) throw new Error("You can only hand off your own tasks.");
+  if (t.doneAt) throw new Error("That task is already done.");
+  const member = (await loadMembers(ctx.workspace.id)).find((m) => m.id === ownerId);
+  if (!member) throw new Error("That person is not on this team.");
+  if (ownerId === t.ownerId) return { message: "Already theirs." };
+  const ev = activityRow(ctx, t.contactId, { type: "system", action: "task.reassigned", body: `Task moved to ${member.name}: ${t.title}`, taskId: t.id, onTimeline: false });
+  await db().batch([
+    db().update(tasks).set({ ownerId, followsOwner: false }).where(and(eq(tasks.id, t.id), eq(tasks.workspaceId, ctx.workspace.id))),
+    db().insert(activities).values(ev),
+  ]);
+  return { message: `Given to ${member.name}.`, undo: makeUndo(ctx, { taskOwners: [{ id: t.id, ownerId: t.ownerId, followsOwner: t.followsOwner }], activityIds: [ev.id] }) };
 }
 
 export async function snoozeTask(ctx: Ctx, raw: unknown) {
@@ -246,6 +296,7 @@ export async function deleteTask(ctx: Ctx, raw: unknown) {
   const { id } = idInput.parse(raw);
   const t = await getTask(ctx, id);
   if (t.kind !== "manual") throw new Error("Only reminders can be deleted. Snooze or move the business instead.");
+  if (t.workflowRunId) throw new Error("This is a workflow step. Finish it, or stop the workflow on the business page.");
   await db().update(tasks).set({ deletedAt: new Date() }).where(and(eq(tasks.id, id), eq(tasks.workspaceId, ctx.workspace.id)));
   return { message: "Reminder deleted.", undo: makeUndo(ctx, { restoreTaskIds: [id] }) };
 }

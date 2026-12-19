@@ -17,6 +17,7 @@ import * as autoEmail from "../../lib/services/autoEmail";
 import * as replies from "../../lib/services/replies";
 import * as performance from "../../lib/services/performance";
 import * as reviews from "../../lib/services/reviews";
+import * as workflows from "../../lib/services/workflows";
 
 // Thin wrappers: build ctx, call a service, refresh the pages.
 export type ActionResult = { ok: true; message: string; id?: string; undo?: string } | { ok: false; error: string };
@@ -59,8 +60,8 @@ export async function logActivityAction(f: FormData) {
 export async function deleteContactAction(id: string) {
   return run((ctx) => contacts.deleteContact(ctx, { id }));
 }
-export async function completeTaskAction(id: string) {
-  return run((ctx) => tasks.completeTask(ctx, { id }));
+export async function completeTaskAction(id: string, url?: string) {
+  return run((ctx) => tasks.completeTask(ctx, { id, url }));
 }
 export async function snoozeTaskAction(id: string) {
   return run((ctx) => tasks.snoozeTask(ctx, { id }));
@@ -159,4 +160,20 @@ export async function removeCommitmentAction(id: string) {
 }
 export async function completeReviewAction(id: string) {
   return run((ctx) => reviews.completeReview(ctx, { id }));
+}
+
+export async function requestDemoAction(id: string) {
+  return run((ctx) => workflows.requestDemo(ctx, { id }));
+}
+export async function cancelWorkflowAction(id: string) {
+  return run((ctx) => workflows.cancelRun(ctx, { id }));
+}
+export async function saveWorkflowSettingsAction(input: { steps: { key: string; to: "owner" | "user"; userId: string | null; dueDays: number }[] }) {
+  return run((ctx) => workflows.saveWorkflowSettings(ctx, input));
+}
+export async function setTaskBlockedAction(id: string, reason: string) {
+  return run((ctx) => tasks.setTaskBlocked(ctx, { id, reason }));
+}
+export async function reassignTaskAction(id: string, ownerId: string) {
+  return run((ctx) => tasks.reassignTask(ctx, { id, ownerId }));
 }

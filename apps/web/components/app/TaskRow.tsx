@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { dueLabel, dueState } from "@grove/core";
-import { completeTaskAction, decideAction, deleteTaskAction, snoozeTaskAction, updateTaskAction } from "../../app/(app)/actions";
+import { completeTaskAction, decideAction, deleteTaskAction, setTaskBlockedAction, snoozeTaskAction, updateTaskAction } from "../../app/(app)/actions";
 import { ChannelIcon } from "./Icons";
 import { useAct } from "./useAct";
 import { useToast } from "./Toast";
@@ -23,6 +23,11 @@ export type TaskView = {
   owner?: { name: string; color: string };
   /** The workspace template for this follow-up, already filled in for this business. */
   message?: { subject: string | null; body: string };
+  /** A workflow step that is finished with a demo or live link. */
+  needsUrl?: "demo" | "live" | null;
+  blockedReason?: string | null;
+  /** Part of a fulfillment workflow, so it cannot be deleted like a reminder. */
+  workflow?: boolean;
 };
 
 export function DuePill({ due, today }: { due: string; today: string }) {
@@ -40,7 +45,11 @@ export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; 
   const [leavingSig, setLeavingSig] = useState<string | null>(null);
   const leaving = leavingSig === sig;
   const [editing, setEditing] = useState(false);
+  const [askUrl, setAskUrl] = useState(false);
+  const [url, setUrl] = useState("");
+  const [blockReason, setBlockReason] = useState(task.blockedReason ?? "");
   const s = dueState(task.dueDate, today);
+  const finish = (link?: string) => { setLeavingSig(sig); act(() => completeTaskAction(task.id, link), () => setAskUrl(false), () => setLeavingSig(null)); };
 
   return (
     <li className={`flex items-start gap-3 rounded-xl border border-line bg-surface p-3 transition-all duration-300 ${leaving ? "translate-x-4 opacity-0" : ""}`}>
@@ -53,7 +62,7 @@ export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; 
           type="button"
           disabled={pending}
           aria-label={`Complete ${task.title}`}
-          onClick={() => { setLeavingSig(sig); act(() => completeTaskAction(task.id), undefined, () => setLeavingSig(null)); }}
+          onClick={() => (task.needsUrl ? setAskUrl((v) => !v) : finish())}
           className="mt-0.5 h-5 w-5 shrink-0 rounded-full border-2 border-primary hover:bg-accent"
         />
       )}
@@ -62,7 +71,16 @@ export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; 
           <ChannelIcon channel={task.channel} />
           <p className={`text-sm font-semibold ${task.done ? "text-muted line-through" : ""}`}>{task.title}</p>
           {!task.done && <DuePill due={task.dueDate} today={today} />}
+          {!task.done && task.blockedReason && <span className="pill bg-overdue/15 text-overdue" title={task.blockedReason}>Blocked</span>}
         </div>
+        {!task.done && task.blockedReason && <p className="mt-0.5 text-xs text-overdue">Blocked: {task.blockedReason}</p>}
+        {askUrl && !task.done && (
+          <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); finish(url); }}>
+            <label className="sr-only" htmlFor={`tu-${task.id}`}>{task.needsUrl === "live" ? "Live site link" : "Demo link"}</label>
+            <input id={`tu-${task.id}`} type="url" required className="input min-w-0 flex-1" placeholder={task.needsUrl === "live" ? "Live site link, https://..." : "Demo link, https://..."} value={url} onChange={(e) => setUrl(e.target.value)} autoFocus />
+            <button className="btn btn-primary btn-sm" disabled={pending}>Finish</button>
+          </form>
+        )}
         {showBusiness && task.contactId && (
           <Link href={`/businesses/${task.contactId}`} className="text-sm text-muted hover:text-fg hover:underline">{task.contactName}</Link>
         )}
@@ -90,9 +108,17 @@ export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; 
             <div className="flex flex-wrap gap-2">
               <button className="btn btn-primary btn-sm" disabled={pending}>Save</button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>Cancel</button>
-              {task.kind === "manual" && (
+              {task.kind === "manual" && !task.workflow && (
                 <button type="button" className="btn btn-danger btn-sm ml-auto" disabled={pending} onClick={() => act(() => deleteTaskAction(task.id))}>Delete reminder</button>
               )}
+            </div>
+            <div className="flex flex-wrap items-end gap-2 border-t border-line pt-2">
+              <div className="min-w-0 flex-1">
+                <label className="label" htmlFor={`tb-${task.id}`}>Blocked by</label>
+                <input id={`tb-${task.id}`} className="input" maxLength={500} placeholder="Waiting on the client's logo" value={blockReason} onChange={(e) => setBlockReason(e.target.value)} />
+              </div>
+              <button type="button" className="btn btn-soft btn-sm" disabled={pending || !blockReason.trim()} onClick={() => act(() => setTaskBlockedAction(task.id, blockReason))}>Mark blocked</button>
+              {task.blockedReason && <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => { setBlockReason(""); act(() => setTaskBlockedAction(task.id, "")); }}>Unblock</button>}
             </div>
           </form>
         )}
