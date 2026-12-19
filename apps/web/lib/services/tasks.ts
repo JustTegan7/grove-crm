@@ -1,11 +1,12 @@
 import "server-only";
 import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
-import { cadenceSteps, contacts, tasks } from "@grove/db";
-import { addDays, createReminderInput, idInput, onComplete, onStageChange, snoozeDate, updateTaskInput } from "@grove/core";
+import { uuidv7 } from "uuidv7";
+import { activities, cadenceSteps, contacts, tasks } from "@grove/db";
+import { addDays, createReminderInput, dedupeKeys, idInput, onComplete, onStageChange, snoozeDate, updateTaskInput } from "@grove/core";
 import { z } from "zod";
 import { db } from "../db";
 import { canSeeAll, type Ctx } from "./ctx";
-import { applyEffects, openTasksFor, toState } from "./effects";
+import { activityRow, applyEffects, openTasksFor, toState } from "./effects";
 import { loadStages, loadSteps } from "./workspace";
 import { makeUndo, undoForEffects } from "./undo";
 
@@ -18,6 +19,7 @@ const taskCols = {
   dueDate: tasks.dueDate,
   doneAt: tasks.doneAt,
   ownerId: tasks.ownerId,
+  completedBy: tasks.completedBy,
   contactId: tasks.contactId,
   contactName: contacts.name,
   contactPhone: contacts.phone,
@@ -34,6 +36,8 @@ export type TaskRow = {
   dueDate: string;
   doneAt: Date | null;
   ownerId: string;
+  /** Who pressed Done. Null when Grove completed it, or for tasks finished before this was tracked. */
+  completedBy: string | null;
   contactId: string | null;
   contactName: string | null;
   contactPhone: string | null;
@@ -95,35 +99,67 @@ async function getTask(ctx: Ctx, id: string) {
   return t;
 }
 
+/**
+ * Marks a task done for the person who pressed Done, if nobody beat them to it. One conditional update, so a
+ * retry, a double tap or two devices at once complete it once. Returns false when it was already done.
+ */
+async function claimDone(ctx: Ctx, id: string) {
+  const rows = await db()
+    .update(tasks)
+    .set({ doneAt: new Date(), completedBy: ctx.automated ? null : ctx.userId })
+    .where(and(eq(tasks.id, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt)))
+    .returning({ id: tasks.id });
+  return rows.length > 0;
+}
+
+/** Puts a claimed task back if the rest of the write failed, so it can be tried again. */
+async function releaseDone(ctx: Ctx, id: string) {
+  await db().update(tasks).set({ doneAt: null, completedBy: null }).where(and(eq(tasks.id, id), eq(tasks.workspaceId, ctx.workspace.id)));
+}
+
+const completedEvent = (t: { id: string; title: string }) => ({
+  type: "system" as const,
+  action: "task.completed",
+  body: `Completed: ${t.title}`,
+  taskId: t.id,
+  dedupeKey: dedupeKeys.taskCompleted(t.id),
+});
+
 export async function completeTask(ctx: Ctx, raw: unknown) {
   const { id } = idInput.parse(raw);
   const t = await getTask(ctx, id);
-  if (t.doneAt) return { message: "Already done." };
-  const done = db().update(tasks).set({ doneAt: new Date() }).where(eq(tasks.id, id));
+  if (t.doneAt || !(await claimDone(ctx, id))) return { message: "Already done." };
 
-  if (!t.contactId) {
-    await done;
-    return { message: "Done.", undo: makeUndo(ctx, { reopenTaskId: id }) };
+  try {
+    if (!t.contactId) {
+      // No business, so no timeline. The event is for reports only.
+      const row = activityRow(ctx, null, { ...completedEvent(t), onTimeline: false });
+      await db().insert(activities).values(row).onConflictDoNothing();
+      return { message: "Done.", undo: makeUndo(ctx, { reopenTaskId: id, activityIds: [row.id] }) };
+    }
+    const [c] = await db().select().from(contacts).where(and(eq(contacts.id, t.contactId), eq(contacts.workspaceId, ctx.workspace.id)));
+    const [stages, steps, stepRow] = await Promise.all([
+      loadStages(ctx.workspace.id),
+      loadSteps(ctx.workspace.id),
+      // The step's day, even if a manager has since removed it from the cadence.
+      t.cadenceStepId
+        ? db().select({ day: cadenceSteps.day }).from(cadenceSteps).where(and(eq(cadenceSteps.id, t.cadenceStepId), eq(cadenceSteps.workspaceId, ctx.workspace.id)))
+        : Promise.resolve([]),
+    ]);
+    const fx = onComplete({
+      task: { id: t.id, kind: t.kind, cadenceStepId: t.cadenceStepId, dueDate: t.dueDate, stepDay: stepRow[0]?.day ?? null },
+      contact: toState(c),
+      stages,
+      steps,
+      today: ctx.today,
+    });
+    fx.activities.unshift(completedEvent(t));
+    const applied = await applyEffects(ctx, c.id, fx);
+    return { message: fx.message, undo: undoForEffects(ctx, c, applied, fx.cancelTaskIds, { reopenTaskId: id }) };
+  } catch (e) {
+    await releaseDone(ctx, id);
+    throw e;
   }
-  const [c] = await db().select().from(contacts).where(and(eq(contacts.id, t.contactId), eq(contacts.workspaceId, ctx.workspace.id)));
-  const [stages, steps, stepRow] = await Promise.all([
-    loadStages(ctx.workspace.id),
-    loadSteps(ctx.workspace.id),
-    // The step's day, even if a manager has since removed it from the cadence.
-    t.cadenceStepId
-      ? db().select({ day: cadenceSteps.day }).from(cadenceSteps).where(and(eq(cadenceSteps.id, t.cadenceStepId), eq(cadenceSteps.workspaceId, ctx.workspace.id)))
-      : Promise.resolve([]),
-  ]);
-  const fx = onComplete({
-    task: { id: t.id, kind: t.kind, cadenceStepId: t.cadenceStepId, dueDate: t.dueDate, stepDay: stepRow[0]?.day ?? null },
-    contact: toState(c),
-    stages,
-    steps,
-    today: ctx.today,
-  });
-  fx.activities.unshift({ type: "system", body: `Completed: ${t.title}` });
-  const applied = await applyEffects(ctx, c.id, fx, [done as never]);
-  return { message: fx.message, undo: undoForEffects(ctx, c, applied, fx.cancelTaskIds, { reopenTaskId: id }) };
 }
 
 export async function snoozeTask(ctx: Ctx, raw: unknown) {
@@ -145,16 +181,23 @@ export async function createReminder(ctx: Ctx, raw: unknown) {
     if (!c) throw new Error("That business was not found.");
     ownerId = ctx.userId;
   }
-  await db().insert(tasks).values({
-    workspaceId: ctx.workspace.id,
-    contactId: input.contactId ?? null,
-    kind: "manual",
-    title: input.title,
-    note: input.note,
-    dueDate: input.dueDate,
-    ownerId,
-    createdBy: ctx.userId,
-  });
+  const taskId = uuidv7();
+  await db().batch([
+    db().insert(tasks).values({
+      id: taskId,
+      workspaceId: ctx.workspace.id,
+      contactId: input.contactId ?? null,
+      kind: "manual",
+      title: input.title,
+      note: input.note,
+      dueDate: input.dueDate,
+      ownerId,
+      createdBy: ctx.userId,
+    }),
+    db()
+      .insert(activities)
+      .values(activityRow(ctx, input.contactId ?? null, { type: "system", action: "task.created", body: `Task created: ${input.title}`, taskId, onTimeline: false })),
+  ]);
   return { message: "Reminder set." };
 }
 
@@ -172,10 +215,16 @@ export async function decide(ctx: Ctx, raw: unknown) {
   const from = stages.find((s) => s.id === c.stageId);
   if (!to || !from) throw new Error("This workspace has no stage for that.");
   const fx = onStageChange({ contact: toState(c), from, to, openTasks, steps, today: ctx.today });
-  const done = db().update(tasks).set({ doneAt: new Date() }).where(eq(tasks.id, id));
-  const cancelled = fx.cancelTaskIds.filter((x) => x !== id);
-  const applied = await applyEffects(ctx, c.id, { ...fx, cancelTaskIds: cancelled }, [done as never]);
-  return { message: fx.message, undo: undoForEffects(ctx, c, applied, cancelled, { reopenTaskId: id }) };
+  if (!(await claimDone(ctx, id))) return { message: "Already done." };
+  try {
+    const cancelled = fx.cancelTaskIds.filter((x) => x !== id);
+    fx.activities.unshift(completedEvent(t));
+    const applied = await applyEffects(ctx, c.id, { ...fx, cancelTaskIds: cancelled });
+    return { message: fx.message, undo: undoForEffects(ctx, c, applied, cancelled, { reopenTaskId: id }) };
+  } catch (e) {
+    await releaseDone(ctx, id);
+    throw e;
+  }
 }
 
 /** Change a task's day and note. Only reminders you set yourself can be renamed. */

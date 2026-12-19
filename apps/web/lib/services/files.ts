@@ -49,7 +49,7 @@ export async function uploadFile(ctx: Ctx, raw: unknown) {
   const name = file.name.slice(0, 200);
   await db().batch([
     db().insert(contactFiles).values({ id, workspaceId: ctx.workspace.id, contactId, blobPathname: pathname, name, contentType: type, size: file.size, createdBy: ctx.userId }),
-    db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId, type: "system", body: `Added file: ${name}`, actorId: ctx.userId }),
+    db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId, type: "system", origin: "human", body: `Added file: ${name}`, actorId: ctx.userId }),
   ]);
   return { message: "File added." };
 }
@@ -67,7 +67,7 @@ export async function deleteFile(ctx: Ctx, raw: unknown) {
   await del(f.blobPathname);
   await db().batch([
     db().update(contactFiles).set({ deletedAt: new Date() }).where(eq(contactFiles.id, id)),
-    db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId: f.contactId, type: "system", body: `Removed file: ${f.name}`, actorId: ctx.userId }),
+    db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId: f.contactId, type: "system", origin: "human", body: `Removed file: ${f.name}`, actorId: ctx.userId }),
   ]);
   return { message: "File removed." };
 }

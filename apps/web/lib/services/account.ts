@@ -50,6 +50,7 @@ export async function deleteAccount(ctx: Ctx, raw: unknown) {
   await db().batch([
     db().update(contacts).set({ createdBy: null }).where(eq(contacts.createdBy, ctx.userId)),
     db().update(tasks).set({ createdBy: null }).where(eq(tasks.createdBy, ctx.userId)),
+    db().update(tasks).set({ completedBy: null }).where(eq(tasks.completedBy, ctx.userId)),
     db().update(activities).set({ actorId: null }).where(eq(activities.actorId, ctx.userId)),
     db().update(contactFiles).set({ createdBy: null }).where(eq(contactFiles.createdBy, ctx.userId)),
     db().update(messageTemplates).set({ createdBy: null }).where(eq(messageTemplates.createdBy, ctx.userId)),

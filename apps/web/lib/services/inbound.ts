@@ -61,6 +61,8 @@ export async function inboundCtx(now: Date): Promise<Ctx> {
     role: m.role,
     workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility === "own" ? "own" : "team", emailFooter: ws.emailFooter },
     today: todayIn(m.tz ?? ws.timezone, now),
+    // A website form did this, so it never counts as the placeholder owner's work.
+    automated: true,
   };
 }
 
@@ -138,7 +140,7 @@ export async function createInboundLead(ctx: Ctx, raw: unknown, key: unknown, no
     const match = await findRecentMatch(ctx, lead, now);
     if (match) {
       const fx = noEffects();
-      fx.activities.push({ type: "note", body: inboundNote(lead, true) });
+      fx.activities.push({ type: "note", action: "demo.requested", body: inboundNote(lead, true) });
       // Still unclaimed: it is already waiting in the unclaimed list, so only the note is added.
       const [open] = match.unclaimed
         ? [{ id: "unclaimed" }]
@@ -178,7 +180,7 @@ export async function createInboundLead(ctx: Ctx, raw: unknown, key: unknown, no
     // A stop stage never starts a cadence, so no follow-up emails are scheduled.
     const fx = onCreate(toState(row), stage, steps, ctx.today);
     fx.contactPatch = { ...fx.contactPatch, cadenceActive: false };
-    fx.activities.unshift({ type: "system", body: `Added to ${stage.label} from a website demo request` });
+    fx.activities.unshift({ type: "system", action: "demo.requested", body: `Added to ${stage.label} from a website demo request` });
     fx.activities.push({ type: "note", body: inboundNote(lead, false) });
     // No task yet: the lead waits in Unclaimed leads on Today, and whoever claims it gets the task.
     await applyEffects(ctx, row.id, fx, [db().update(inboundLeads).set({ contactId: row.id }).where(eq(inboundLeads.id, claim.id))]);

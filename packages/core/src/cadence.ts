@@ -104,7 +104,7 @@ export function onStageChange(args: {
 
   let fx = empty();
   fx.contactPatch.stageId = to.id;
-  fx.activities.push({ type: "stage", body: `Moved from ${from.label} to ${to.label}` });
+  fx.activities.push({ type: "stage", action: "stage.changed", body: `Moved from ${from.label} to ${to.label}` });
 
   // Leaving a check-in stage removes pending check-ins.
   if (from.checkinDays != null) {
@@ -155,7 +155,7 @@ export function onComplete(args: {
       const next = sortStages(stages).find((s) => s.group === "active" && s.position > stage.position);
       if (next) {
         fx.contactPatch.stageId = next.id;
-        fx.activities.push({ type: "stage", body: `Moved from ${stage.label} to ${next.label}` });
+        fx.activities.push({ type: "stage", action: "stage.changed", body: `Moved from ${stage.label} to ${next.label}` });
       }
     }
 
@@ -211,7 +211,7 @@ export function onReplied(args: {
     from.id === target.id
       ? { ...empty(), cancelTaskIds: openTasks.filter((t) => t.kind === "followup" || t.kind === "decide").map((t) => t.id), contactPatch: { cadenceActive: false } }
       : onStageChange({ contact, from, to: target, openTasks, steps, today });
-  fx.activities.unshift({ type: "reply", body: "They replied" });
+  fx.activities.unshift({ type: "reply", action: "reply.received", body: "They replied" });
   fx.message = "Nice. Follow-ups stopped, you take it from here.";
   return fx;
 }

@@ -143,7 +143,7 @@ export async function runAutoEmails(now: Date): Promise<AutoEmailResult> {
       const ownerName = people.find((p) => p.id === ownerId)?.name ?? ws.name;
       const filled = fillTemplate(tpl, { business: contact.name, contactName: contact.contactName, owner: ownerName, company: ws.name, footer: ws.emailFooter });
       const subject = filled.subject?.trim() || `Following up, ${contact.name}`;
-      const ctx = { userId: ownerId, name: ownerName, email: conn.email, role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility }, today } as Ctx;
+      const ctx = { userId: ownerId, name: ownerName, email: conn.email, role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility }, today, automated: true } as Ctx;
 
       try {
         if (!tokens.has(ownerId)) tokens.set(ownerId, await accessToken(decryptSecret(conn.refreshToken)));
@@ -156,14 +156,14 @@ export async function runAutoEmails(now: Date): Promise<AutoEmailResult> {
           await db().update(googleConnections).set({ lastError: reason }).where(eq(googleConnections.id, conn.id));
         }
         console.error("Auto email failed", task.id, e);
-        await db().insert(activities).values({ workspaceId: ws.id, contactId: contact.id, actorId: ownerId, type: "system", body: `Automatic email did not send. ${reason} The task is still on Today to send by hand.` });
+        await db().insert(activities).values({ workspaceId: ws.id, contactId: contact.id, actorId: null, origin: "automated", type: "system", body: `Automatic email did not send. ${reason} The task is still on Today to send by hand.` });
         continue;
       }
 
       sentBy.set(ownerId, (sentBy.get(ownerId) ?? 0) + 1);
       out.sent++;
       const fx = onComplete({ task: { id: task.id, kind: task.kind, cadenceStepId: task.cadenceStepId, dueDate: task.dueDate, stepDay }, contact: toState(contact), stages, steps, today });
-      fx.activities.unshift({ type: "email", body: `Sent automatically from ${conn.email}: ${subject}` });
+      fx.activities.unshift({ type: "email", action: "email", body: `Sent automatically from ${conn.email}: ${subject}`, taskId: task.id });
       await applyEffects(ctx, contact.id, fx, [db().update(tasks).set({ doneAt: new Date() }).where(eq(tasks.id, task.id)) as never]);
     }
   }
@@ -254,11 +254,11 @@ export async function sendBusinessEmail(ctx: Ctx, raw: unknown) {
     console.error("Manual email failed", c.id, e);
     throw new Error("Google would not send it. Try again in a moment.");
   }
-  await db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId: c.id, actorId: ctx.userId, type: "email", body: `Sent from ${conn.email}: ${input.subject}` });
+  await db().insert(activities).values({ workspaceId: ctx.workspace.id, contactId: c.id, actorId: ctx.userId, origin: "human", action: "email", type: "email", body: `Sent from ${conn.email}: ${input.subject}` });
   await db()
     .update(tasks)
-    .set({ doneAt: new Date() })
-    .where(and(eq(tasks.contactId, c.id), eq(tasks.kind, "manual"), eq(tasks.title, replyTaskTitle(c.name)), isNull(tasks.doneAt), isNull(tasks.deletedAt)));
+    .set({ doneAt: new Date(), completedBy: ctx.userId })
+    .where(and(eq(tasks.workspaceId, ctx.workspace.id), eq(tasks.contactId, c.id), eq(tasks.kind, "manual"), eq(tasks.title, replyTaskTitle(c.name)), isNull(tasks.doneAt), isNull(tasks.deletedAt)));
   return { message: `Email sent to ${c.name}.` };
 }
 

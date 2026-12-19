@@ -125,10 +125,11 @@ async function stopCadenceForReply(workspaceId: string, contactId: string, inbox
   const today = todayIn(ws.timezone, now);
   let stopped = false;
   if (!row.cadenceActive) {
-    await db().insert(activities).values({ workspaceId, contactId, actorId: inboxUserId, type: "reply", body: label });
+    // The lead did this, not the teammate whose inbox it reached, so there is no actor.
+    await db().insert(activities).values({ workspaceId, contactId, actorId: null, origin: "automated", action: "reply.received", type: "reply", body: label });
   } else {
     const [owner] = await db().select({ name: user.name, email: user.email }).from(user).where(eq(user.id, row.ownerId));
-    const ctx = { userId: row.ownerId, name: owner?.name ?? "", email: owner?.email ?? "", role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility, emailFooter: ws.emailFooter }, today } as Ctx;
+    const ctx = { userId: row.ownerId, name: owner?.name ?? "", email: owner?.email ?? "", role: "owner", workspace: { id: ws.id, name: ws.name, timezone: ws.timezone, visibility: ws.visibility, emailFooter: ws.emailFooter }, today, automated: true } as Ctx;
     const [stages, steps, open] = await Promise.all([
       loadStages(workspaceId),
       loadSteps(workspaceId),

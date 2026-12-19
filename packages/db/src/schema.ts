@@ -219,6 +219,8 @@ export const tasks = pgTable(
     /** Set when the automatic sender picks the task up, so it is never sent twice. */
     autoSentAt: timestamp("auto_sent_at", { withTimezone: true }),
     ownerId: text("owner_id").notNull().references(() => user.id),
+    /** Who actually pressed Done. Null for automatic completions and for tasks finished before this was tracked. */
+    completedBy: text("completed_by").references(() => user.id),
     createdBy: text("created_by").references(() => user.id),
     ...stamps,
   },
@@ -226,6 +228,7 @@ export const tasks = pgTable(
     index("tasks_ws_due_open").on(t.workspaceId, t.dueDate).where(sql`${t.doneAt} is null and ${t.deletedAt} is null`),
     index("tasks_contact").on(t.contactId),
     index("tasks_ws_updated").on(t.workspaceId, t.updatedAt),
+    index("tasks_ws_done").on(t.workspaceId, t.doneAt).where(sql`${t.doneAt} is not null and ${t.deletedAt} is null`),
   ],
 );
 
@@ -234,15 +237,30 @@ export const activities = pgTable(
   {
     id: id(),
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
-    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    /** Null for work not tied to a business: a reminder with no business, or something done outside Grove. */
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "cascade" }),
     type: activityType("type").notNull(),
     body: text("body").notNull(),
+    /** The person who did it. Null when Grove did it on its own (origin "automated"). */
     actorId: text("actor_id").references(() => user.id),
+    /** What happened, from ACTIVITY_ACTIONS in @grove/core. Null on rows written before tracking began. */
+    action: text("action"),
+    /** "human" or "automated". Null on rows written before tracking began, so they are never guessed at. */
+    origin: text("origin"),
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    /** The day it happened when logged after the fact. Otherwise reports use created_at in the workspace time zone. */
+    occurredOn: date("occurred_on", { mode: "string" }),
+    /** False for events that are only for reports (task created, task reassigned), so the business timeline is unchanged. */
+    onTimeline: boolean("on_timeline").notNull().default(true),
+    /** Unique per workspace while live, so a retry or a double tap records an event once. */
+    dedupeKey: text("dedupe_key"),
     ...stamps,
   },
   (t) => [
     index("activities_contact_created").on(t.contactId, t.createdAt.desc()),
     index("activities_ws_updated").on(t.workspaceId, t.updatedAt),
+    index("activities_ws_created").on(t.workspaceId, t.createdAt).where(sql`${t.deletedAt} is null`),
+    uniqueIndex("activities_ws_dedupe").on(t.workspaceId, t.dedupeKey).where(sql`${t.dedupeKey} is not null and ${t.deletedAt} is null`),
   ],
 );
 

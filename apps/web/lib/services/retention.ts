@@ -58,7 +58,7 @@ export async function runRetention(now: Date, dryRun = !retentionEnabled()): Pro
           .where(and(eq(contacts.workspaceId, ws.id), inArray(contacts.id, ids))),
         db()
           .insert(activities)
-          .values(ids.map((contactId) => ({ workspaceId: ws.id, contactId, type: "system" as const, body: `Contact details cleared after ${RETENTION_DAYS} days parked.` }))),
+          .values(ids.map((contactId) => ({ workspaceId: ws.id, contactId, origin: "automated", type: "system" as const, body: `Contact details cleared after ${RETENTION_DAYS} days parked.` }))),
       ]);
     }
   }

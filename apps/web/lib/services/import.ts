@@ -256,8 +256,8 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
         cadenceStartedOn: fx.contactPatch.cadenceStartedOn ?? null,
       });
       for (const t of fx.createTasks) taskRows.push({ ...t, workspaceId: ctx.workspace.id, contactId: id, createdBy: ctx.userId });
-      activityRows.push({ workspaceId: ctx.workspace.id, contactId: id, type: "system", body: "Imported from CSV", actorId: ctx.userId });
-      for (const a of fx.activities) activityRows.push({ ...a, workspaceId: ctx.workspace.id, contactId: id, actorId: ctx.userId });
+      activityRows.push({ workspaceId: ctx.workspace.id, contactId: id, type: "system", action: "lead.imported", origin: "human", body: "Imported from CSV", actorId: ctx.userId });
+      for (const a of fx.activities) activityRows.push({ ...a, origin: "human", workspaceId: ctx.workspace.id, contactId: id, actorId: ctx.userId });
     }
 
     const queries: unknown[] = [d.insert(contacts).values(contactRows)];
@@ -280,7 +280,7 @@ export async function importContacts(ctx: Ctx, file: unknown, rawOptions: unknow
         set.notes = sql`left(concat_ws(E'\n', nullif(${contacts.notes}, ''), ${u.addNotes.join("\n")}), 10000)` as unknown as string;
       }
       queries.push(d.update(contacts).set(set).where(and(eq(contacts.id, u.id), eq(contacts.workspaceId, ctx.workspace.id), isNull(contacts.deletedAt))));
-      queries.push(d.insert(activities).values({ workspaceId: ctx.workspace.id, contactId: u.id, type: "system", body: `Import filled in: ${u.filled.join(", ")}`, actorId: ctx.userId }));
+      queries.push(d.insert(activities).values({ workspaceId: ctx.workspace.id, contactId: u.id, type: "system", origin: "human", body: `Import filled in: ${u.filled.join(", ")}`, actorId: ctx.userId }));
     }
     await d.batch(queries as unknown as Parameters<typeof d.batch>[0]);
     filled += group.length;
