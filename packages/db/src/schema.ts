@@ -180,6 +180,8 @@ export const contacts = pgTable(
     geocodedAddress: text("geocoded_address"),
     notes: text("notes"),
     tier: tier("tier"),
+    /** Add-on keys from the workspace's workflow (online store, booking, and so on). */
+    addOns: text("add_ons").array().notNull().default(sql`'{}'::text[]`),
     siteUrl: text("site_url"),
     launchDate: date("launch_date", { mode: "string" }),
     checkinFrequencyDays: integer("checkin_frequency_days"),

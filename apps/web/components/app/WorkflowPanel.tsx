@@ -15,8 +15,9 @@ type Step = {
   blockedReason: string | null;
   completedBy: string | null;
   waitingOn: string[];
+  notInPackage?: boolean;
 };
-export type RunView = { id: string; status: "active" | "completed" | "cancelled"; signed: boolean; phases: { key: string; label: string; steps: Step[] }[] };
+export type RunView = { id: string; status: "active" | "completed" | "cancelled"; signed: boolean; packageLabel?: string | null; addOnLabels?: string[]; phases: { key: string; label: string; steps: Step[] }[] };
 type Member = { id: string; name: string };
 
 const PILL: Record<Step["status"], { label: string; cls: string }> = {
@@ -51,6 +52,12 @@ export function WorkflowPanel({ contactId, run, available, members, canManage, c
       </div>
       {run && (
         <>
+          {(run.packageLabel || (run.addOnLabels?.length ?? 0) > 0) && (
+            <p className="text-sm">
+              {run.packageLabel ? <><span className="font-semibold">{run.packageLabel}</span> package</> : "No package set"}
+              {run.addOnLabels?.length ? `, with ${run.addOnLabels.join(", ")}` : ""}. Change it under Site and plan and the steps follow.
+            </p>
+          )}
           <div className="flex h-2 overflow-hidden rounded-full bg-surface-2" role="img" aria-label={`${doneCount} of ${total.length} steps done`}>
             <div className="bg-accent" style={{ width: `${total.length ? (doneCount / total.length) * 100 : 0}%` }} />
           </div>
@@ -61,7 +68,7 @@ export function WorkflowPanel({ contactId, run, available, members, canManage, c
                 <ul className="mt-1 space-y-2">
                   {p.steps.map((s) => (
                     <li key={s.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                      <span className={`pill ${PILL[s.status].cls}`}>{PILL[s.status].label}</span>
+                      <span className={`pill ${PILL[s.status].cls}`}>{s.notInPackage ? "Not in package" : PILL[s.status].label}</span>
                       <span className={s.status === "done" ? "text-muted" : "font-semibold"}>{s.title}</span>
                       {s.blockedReason && s.status === "ready" && <span className="pill bg-overdue/15 text-overdue" title={s.blockedReason}>Blocked: {s.blockedReason}</span>}
                       {s.url && <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">{s.url.replace(/^https?:\/\//, "").slice(0, 40)}</a>}

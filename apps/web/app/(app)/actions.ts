@@ -177,3 +177,12 @@ export async function setTaskBlockedAction(id: string, reason: string) {
 export async function reassignTaskAction(id: string, ownerId: string) {
   return run((ctx) => tasks.reassignTask(ctx, { id, ownerId }));
 }
+export async function saveWorkflowAction(input: { name: string; definition: unknown }) {
+  return run((ctx) => workflows.saveWorkflow(ctx, input));
+}
+export async function createBlankWorkflowAction() {
+  return run((ctx) => workflows.createBlankWorkflow(ctx));
+}
+export async function addStarterStepsAction() {
+  return run((ctx) => workflows.addStarterSteps(ctx));
+}

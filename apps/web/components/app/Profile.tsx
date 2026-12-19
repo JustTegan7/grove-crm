@@ -34,6 +34,7 @@ export type ProfileContact = {
   address: string | null;
   notes: string | null;
   tier: string | null;
+  addOns?: string[];
   siteUrl: string | null;
   launchDate: string | null;
   checkinFrequencyDays: number | null;
@@ -112,7 +113,25 @@ function Field({ name, label, value, type = "text", placeholder }: { name: strin
   );
 }
 
-export function ProfileForm({ contact, isClient }: { contact: ProfileContact; isClient: boolean }) {
+/** Add-ons from the workspace's workflow. Sent as one "|" joined field, since the form keeps one value per name. */
+function AddOnsPicker({ options, initial }: { options: { key: string; label: string }[]; initial: string[] }) {
+  const [picked, setPicked] = useState<string[]>(initial);
+  return (
+    <div>
+      <span className="label">Add-ons</span>
+      <input type="hidden" name="addOns" value={picked.join("|")} />
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <label key={o.key} className="pill cursor-pointer bg-surface-2 px-3 py-1 text-sm has-[:checked]:bg-primary has-[:checked]:text-primary-fg">
+            <input type="checkbox" className="sr-only" checked={picked.includes(o.key)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, o.key] : p.filter((x) => x !== o.key)))} /> {o.label}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ProfileForm({ contact, isClient, addOnOptions = [] }: { contact: ProfileContact; isClient: boolean; addOnOptions?: { key: string; label: string }[] }) {
   const { act, pending } = useAct();
   return (
     <form action={(f) => act(() => updateContactAction(f))} className="space-y-6">
@@ -168,6 +187,7 @@ export function ProfileForm({ contact, isClient }: { contact: ProfileContact; is
             ))}
           </div>
         </div>
+        {addOnOptions.length > 0 && <AddOnsPicker options={addOnOptions} initial={contact.addOns ?? []} />}
         <div className="grid gap-4 sm:grid-cols-3">
           <Field name="siteUrl" label="Live site URL" value={contact.siteUrl} />
           <Field name="launchDate" label="Launch date" value={contact.launchDate} type="date" />

@@ -4,9 +4,15 @@ import { uuidv7 } from "uuidv7";
 import { contacts, tasks, workflowRunSteps, workflowRuns, workflowTemplates, workspaces } from "@grove/db";
 import {
   assigneeFor,
+  blankWorkflow,
   idInput,
   initialStatuses,
+  mergeStarter,
   planAdvance,
+  reselect,
+  saveWorkflowInput,
+  selectionFor,
+  stepApplies,
   starterWorkflows,
   stepDue,
   waitingOn,
@@ -131,7 +137,7 @@ async function startRun(ctx: Ctx, contact: ContactRow, via: "demo" | "signed") {
   const tpl = await loadTemplate(ctx);
   if (!tpl) return null;
   const runId = uuidv7();
-  const statuses = initialStatuses(tpl.def, via);
+  const statuses = initialStatuses(tpl.def, via, selectionFor(tpl.def, contact));
   const signed = via === "signed";
   const adv = advance(ctx, { id: runId, startedBy: ctx.userId }, tpl.def, { ...statuses }, signed, contact);
   const extra: BatchItem[] = [
@@ -264,7 +270,8 @@ export async function getRunView(ctx: Ctx, contactId: string) {
     .where(and(eq(workflowRuns.workspaceId, ctx.workspace.id), eq(workflowRuns.contactId, contactId), isNull(workflowRuns.deletedAt), ne(workflowRuns.status, "cancelled")))
     .orderBy(desc(workflowRuns.createdAt))
     .limit(1);
-  if (!run) return { available: Boolean(tpl), run: null };
+  const addOns = tpl?.def.addOns ?? [];
+  if (!run) return { available: Boolean(tpl), run: null, addOns };
   const def = workflowDef.parse(run.definition);
   const rows = await runSteps(run.id);
   const statuses = statusMap(rows);
@@ -273,12 +280,17 @@ export async function getRunView(ctx: Ctx, contactId: string) {
     ? await db().select({ id: tasks.id, ownerId: tasks.ownerId, dueDate: tasks.dueDate, doneAt: tasks.doneAt, deletedAt: tasks.deletedAt, blockedReason: tasks.blockedReason, completedBy: tasks.completedBy }).from(tasks).where(inArray(tasks.id, taskIds))
     : [];
   const signed = Boolean(run.signedAt);
+  const contactSel = (await db().select({ tier: contacts.tier, addOns: contacts.addOns }).from(contacts).where(eq(contacts.id, contactId)))[0];
+  const sel = selectionFor(def, contactSel ?? { tier: null, addOns: [] });
   return {
     available: true,
+    addOns,
     run: {
       id: run.id,
       status: run.status,
       signed,
+      packageLabel: def.packages.find((p) => p.key === sel.packageKey)?.label ?? null,
+      addOnLabels: def.addOns.filter((a) => sel.addOns.includes(a.key)).map((a) => a.label),
       phases: def.phases.map((p) => ({
         key: p.key,
         label: p.label,
@@ -300,6 +312,7 @@ export async function getRunView(ctx: Ctx, contactId: string) {
               waitingOn: statuses[s.key] === "waiting" ? waitingOn(def, s.key, statuses, signed) : [],
               followsOwner: s.assign.to === "owner",
               requiresUrl: s.requiresUrl ?? null,
+              notInPackage: statuses[s.key] === "skipped" && !stepApplies(s, sel),
             };
           }),
       })),
@@ -335,4 +348,88 @@ export async function saveWorkflowSettings(ctx: Ctx, raw: unknown) {
   const valid = workflowDef.parse(def);
   await db().update(workflowTemplates).set({ definition: valid }).where(and(eq(workflowTemplates.id, tpl.id), eq(workflowTemplates.workspaceId, ctx.workspace.id)));
   return { message: "Workflow saved. New workflows use it; ones already running keep their steps." };
+}
+
+/**
+ * A business's package or add-ons changed while its workflow runs. Steps that now apply are added (as tasks when
+ * ready); open steps that no longer apply are skipped and their tasks removed. Finished steps never change.
+ * Returns a note for the save message, or null when nothing changed.
+ */
+export async function onSelectionChanged(ctx: Ctx, contact: ContactRow) {
+  const run = await activeRun(ctx, contact.id);
+  if (!run) return null;
+  const def = workflowDef.parse(run.definition);
+  const rows = await runSteps(run.id);
+  const before = statusMap(rows);
+  const r = reselect(def, before, run.startedVia, selectionFor(def, contact));
+  if (!r.restored.length && !r.dropped.length) return null;
+  const now = new Date();
+  const extra: BatchItem[] = [];
+  for (const key of r.dropped) {
+    const row = rows.find((x) => x.stepKey === key);
+    if (row?.taskId) extra.push(db().update(tasks).set({ deletedAt: now }).where(and(eq(tasks.id, row.taskId), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt))));
+    extra.push(db().update(workflowRunSteps).set({ status: "skipped", taskId: null }).where(and(eq(workflowRunSteps.runId, run.id), eq(workflowRunSteps.stepKey, key))));
+  }
+  for (const key of r.restored) extra.push(db().update(workflowRunSteps).set({ status: "waiting" }).where(and(eq(workflowRunSteps.runId, run.id), eq(workflowRunSteps.stepKey, key))));
+  const adv = advance(ctx, run, def, { ...r.statuses }, Boolean(run.signedAt), contact, before);
+  if (Object.keys(adv.runPatch).length) extra.push(db().update(workflowRuns).set(adv.runPatch).where(eq(workflowRuns.id, run.id)));
+  await applyEffects(
+    ctx,
+    contact.id,
+    { createTasks: adv.createTasks, cancelTaskIds: [], contactPatch: {}, activities: [{ type: "system", body: "Workflow updated for the package and add-ons" }, ...adv.activities], message: "" },
+    extra,
+    adv.after,
+  );
+  return r.dropped.length && r.restored.length ? "Workflow steps added and removed." : r.restored.length ? "Workflow steps added." : "Workflow steps removed.";
+}
+
+// ---------- editor ----------
+
+/** The workflow for the editor, and whether the industry starter has anything this workflow lacks. */
+export async function getWorkflowEditor(ctx: Ctx) {
+  const tpl = await loadTemplate(ctx);
+  const [ws] = await db().select({ template: workspaces.template }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
+  const starter = (starterWorkflows[ws?.template ?? ""] ?? [])[0];
+  if (!tpl) return { workflow: null, canAddStarter: false };
+  const merged = starter ? mergeStarter(tpl.def, starter.def) : tpl.def;
+  const canAddStarter = merged.steps.length + merged.packages.length + merged.addOns.length > tpl.def.steps.length + tpl.def.packages.length + tpl.def.addOns.length;
+  return { workflow: { id: tpl.id, name: tpl.name, def: tpl.def }, canAddStarter };
+}
+
+async function checkPeople(ctx: Ctx, def: WorkflowDef) {
+  const members = new Set((await loadMembers(ctx.workspace.id)).map((m) => m.id));
+  for (const s of def.steps) if (s.assign.userId && !members.has(s.assign.userId)) throw new Error(`"${s.title}" is given to someone who is not on this team.`);
+}
+
+/** Saves the whole workflow from the editor, or creates one. New runs use it; runs in progress keep their copy. */
+export async function saveWorkflow(ctx: Ctx, raw: unknown) {
+  requireRole(ctx, ["owner", "manager"]);
+  const { name, definition } = saveWorkflowInput.parse(raw);
+  await checkPeople(ctx, definition);
+  const tpl = await loadTemplate(ctx);
+  if (tpl) {
+    await db().update(workflowTemplates).set({ name, definition }).where(and(eq(workflowTemplates.id, tpl.id), eq(workflowTemplates.workspaceId, ctx.workspace.id)));
+  } else {
+    await db().insert(workflowTemplates).values({ workspaceId: ctx.workspace.id, key: "main", name, definition });
+  }
+  return { message: "Workflow saved. New workflows use it; ones already running keep their steps." };
+}
+
+/** Starts a workspace with no workflow on a blank one, so any industry can use workflows. */
+export async function createBlankWorkflow(ctx: Ctx) {
+  requireRole(ctx, ["owner", "manager"]);
+  if (await loadTemplate(ctx)) return { message: "This workspace already has a workflow." };
+  await db().insert(workflowTemplates).values({ workspaceId: ctx.workspace.id, key: "main", name: "Workflow", definition: blankWorkflow }).onConflictDoNothing();
+  return { message: "Workflow created. Add your steps." };
+}
+
+/** Adds the industry starter's packages, add-ons and steps this workflow is missing. Nothing existing changes. */
+export async function addStarterSteps(ctx: Ctx) {
+  requireRole(ctx, ["owner", "manager"]);
+  const tpl = await loadTemplate(ctx);
+  const [ws] = await db().select({ template: workspaces.template }).from(workspaces).where(eq(workspaces.id, ctx.workspace.id));
+  const starter = (starterWorkflows[ws?.template ?? ""] ?? [])[0];
+  if (!tpl || !starter) throw new Error("There is no starter workflow for this workspace.");
+  await db().update(workflowTemplates).set({ definition: mergeStarter(tpl.def, starter.def) }).where(eq(workflowTemplates.id, tpl.id));
+  return { message: "Starter packages, add-ons and steps added." };
 }
