@@ -6,6 +6,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -463,4 +464,46 @@ export const memberGoals = pgTable(
     ...stamps,
   },
   (t) => [uniqueIndex("member_goals_ws_user_metric").on(t.workspaceId, t.userId, t.metric).where(sql`${t.deletedAt} is null`)],
+);
+
+// The weekly team meeting. One per workspace per week. Drafts use live numbers; completing saves a snapshot so the
+// record never changes when later data does.
+export const meetingReviews = pgTable(
+  "meeting_reviews",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    /** The Monday to Sunday week being reviewed. */
+    weekFrom: date("week_from", { mode: "string" }).notNull(),
+    weekTo: date("week_to", { mode: "string" }).notNull(),
+    status: text("status", { enum: ["draft", "completed"] }).notNull().default("draft"),
+    notes: text("notes"),
+    blockers: text("blockers"),
+    /** Notes per teammate, keyed by user id. */
+    memberNotes: jsonb("member_notes").$type<Record<string, string>>().notNull().default({}),
+    /** The team report as it stood when the review was completed. */
+    snapshot: jsonb("snapshot"),
+    createdBy: text("created_by").references(() => user.id),
+    completedBy: text("completed_by").references(() => user.id),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    ...stamps,
+  },
+  (t) => [uniqueIndex("meeting_reviews_ws_week").on(t.workspaceId, t.weekFrom).where(sql`${t.deletedAt} is null`)],
+);
+
+// What someone said they will do next week. Each one becomes an assigned task, so it shows on their Today.
+export const meetingCommitments = pgTable(
+  "meeting_commitments",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    reviewId: uuid("review_id").notNull().references(() => meetingReviews.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    createdBy: text("created_by").references(() => user.id),
+    ...stamps,
+  },
+  (t) => [index("meeting_commitments_review").on(t.reviewId), index("meeting_commitments_ws_user").on(t.workspaceId, t.userId)],
 );

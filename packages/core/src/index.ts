@@ -20,3 +20,4 @@ export * from "./replies";
 export * from "./inbound";
 export * from "./activity";
 export * from "./performance";
+export * from "./reviews";
