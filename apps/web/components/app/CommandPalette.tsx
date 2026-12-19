@@ -77,6 +77,7 @@ export function CommandPalette({
       { id: "a-biz", section: "Actions", label: "Go to Businesses", run: go("/businesses") },
       { id: "a-tasks", section: "Actions", label: "Go to Tasks", run: go("/tasks") },
       { id: "a-map", section: "Actions", label: "Go to Map", run: go("/map") },
+      { id: "a-performance", section: "Actions", label: "Go to Performance", run: go("/performance") },
       { id: "a-theme", section: "Actions", label: "Switch theme", run: onTheme },
       ...(canImport
         ? [

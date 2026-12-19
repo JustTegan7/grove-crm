@@ -27,3 +27,4 @@ export function ChannelIcon({ channel }: { channel: "email" | "call" | "text" | 
   return null;
 }
 export const IconMap = () => <svg {...P}><path d="M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>;
+export const IconChart = () => <svg {...P}><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /></svg>;

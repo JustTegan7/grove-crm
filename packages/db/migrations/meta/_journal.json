@@ -120,6 +120,13 @@
       "when": 1797713974066,
       "tag": "0016_activity_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797714891643,
+      "tag": "0017_member_goals",
+      "breakpoints": true
     }
   ]
 }

@@ -448,3 +448,19 @@ export const inboundLeads = pgTable(
   ],
 );
 
+
+// Weekly goals per teammate, set by owners and managers. Metric keys come from GOAL_METRICS in @grove/core.
+export const memberGoals = pgTable(
+  "member_goals",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    metric: text("metric").notNull(),
+    /** Per Monday to Sunday week. Reports over other ranges scale it. */
+    weeklyTarget: integer("weekly_target").notNull(),
+    setBy: text("set_by").references(() => user.id),
+    ...stamps,
+  },
+  (t) => [uniqueIndex("member_goals_ws_user_metric").on(t.workspaceId, t.userId, t.metric).where(sql`${t.deletedAt} is null`)],
+);

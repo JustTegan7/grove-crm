@@ -2,7 +2,7 @@ import "server-only";
 import { del } from "@vercel/blob";
 import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
-import { activities, contactFiles, contacts, invites, memberships, messageTemplates, tasks, user, workspaces } from "@grove/db";
+import { activities, contactFiles, contacts, invites, memberships, messageTemplates, tasks, user, workspaces, memberGoals } from "@grove/db";
 import { db } from "../db";
 import { cancelSubscription, syncSeats } from "./billing";
 import type { Ctx } from "./ctx";
@@ -51,6 +51,7 @@ export async function deleteAccount(ctx: Ctx, raw: unknown) {
     db().update(contacts).set({ createdBy: null }).where(eq(contacts.createdBy, ctx.userId)),
     db().update(tasks).set({ createdBy: null }).where(eq(tasks.createdBy, ctx.userId)),
     db().update(tasks).set({ completedBy: null }).where(eq(tasks.completedBy, ctx.userId)),
+    db().update(memberGoals).set({ setBy: null }).where(eq(memberGoals.setBy, ctx.userId)),
     db().update(activities).set({ actorId: null }).where(eq(activities.actorId, ctx.userId)),
     db().update(contactFiles).set({ createdBy: null }).where(eq(contactFiles.createdBy, ctx.userId)),
     db().update(messageTemplates).set({ createdBy: null }).where(eq(messageTemplates.createdBy, ctx.userId)),
