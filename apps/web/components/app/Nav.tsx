@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NavLink } from "@mantine/core";
-import { IconBiz, IconClock, IconMap, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
+import { IconBiz, IconChart, IconClock, IconMap, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
 
 const ITEMS = [
   { href: "/today", label: "Today", Icon: IconToday },
@@ -11,6 +11,8 @@ const ITEMS = [
   { href: "/businesses", label: "Businesses", Icon: IconBiz },
   { href: "/tasks", label: "Tasks", Icon: IconTasks },
   { href: "/map", label: "Map", Icon: IconMap },
+  // Sidebar only. Phones reach it from the account menu, since the bottom tabs show the first five.
+  { href: "/performance", label: "Performance", Icon: IconChart },
 ];
 
 export function SideNav({ badge }: { badge: number }) {

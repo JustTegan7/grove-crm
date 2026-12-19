@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as schema from "./schema";
-import { activities, contacts, memberships, pipelineStages, tasks, user, workspaces } from "./schema";
+import { activities, contacts, memberGoals, memberships, pipelineStages, tasks, user, workspaces } from "./schema";
 
 // Runs every migration against a real (in-process) Postgres, then checks the rules activity tracking relies on.
 
@@ -131,5 +131,34 @@ describe("task completion", () => {
     expect(after.taskId).toBeNull();
     const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(activities).where(eq(activities.id, row.id));
     expect(n).toBe(1);
+  });
+});
+
+describe("team performance (0017)", () => {
+  it("counts an activity on the workspace's day, not the UTC day", async () => {
+    // 11:30 PM Sunday in Los Angeles is already Monday in UTC.
+    await db.insert(activities).values({ workspaceId: WS1, type: "note", body: "late call", action: "call", origin: "human", actorId: "u1", createdAt: new Date("2026-12-21T07:30:00Z") });
+    const tz = "America/Los_Angeles";
+    const day = sql<string>`coalesce(${activities.occurredOn}, (${activities.createdAt} at time zone ${tz})::date)::text`;
+    const [r] = await db.select({ day }).from(activities).where(eq(activities.body, "late call"));
+    expect(r.day).toBe("2026-12-20");
+  });
+
+  it("uses the backdated day when there is one", async () => {
+    await db.insert(activities).values({ workspaceId: WS1, type: "note", body: "backdated", action: "visit", origin: "human", actorId: "u1", occurredOn: "2026-12-10" });
+    const tz = "America/Los_Angeles";
+    const day = sql<string>`coalesce(${activities.occurredOn}, (${activities.createdAt} at time zone ${tz})::date)::text`;
+    const [r] = await db.select({ day }).from(activities).where(eq(activities.body, "backdated"));
+    expect(r.day).toBe("2026-12-10");
+  });
+
+  it("keeps one live goal per person and metric, and lets a replaced set be saved again", async () => {
+    const goal = { workspaceId: WS1, userId: "u1", metric: "call", weeklyTarget: 20 };
+    await db.insert(memberGoals).values(goal);
+    await expect(db.insert(memberGoals).values(goal)).rejects.toThrow();
+    await db.update(memberGoals).set({ deletedAt: new Date() }).where(eq(memberGoals.userId, "u1"));
+    await db.insert(memberGoals).values({ ...goal, weeklyTarget: 25 });
+    const live = await db.select().from(memberGoals).where(and(eq(memberGoals.userId, "u1"), isNull(memberGoals.deletedAt)));
+    expect(live.map((g) => g.weeklyTarget)).toEqual([25]);
   });
 });

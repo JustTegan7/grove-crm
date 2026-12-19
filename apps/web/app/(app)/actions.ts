@@ -15,6 +15,7 @@ import * as settings from "../../lib/services/settings";
 import * as cadence from "../../lib/services/cadence";
 import * as autoEmail from "../../lib/services/autoEmail";
 import * as replies from "../../lib/services/replies";
+import * as performance from "../../lib/services/performance";
 
 // Thin wrappers: build ctx, call a service, refresh the pages.
 export type ActionResult = { ok: true; message: string; id?: string; undo?: string } | { ok: false; error: string };
@@ -137,4 +138,8 @@ export async function disconnectGoogleAction() {
 }
 export async function checkRepliesNowAction() {
   return run((ctx) => replies.checkMyRepliesNow(ctx));
+}
+
+export async function setGoalsAction(input: { userId: string; goals: { metric: string; target: number }[] }) {
+  return run((ctx) => performance.setGoals(ctx, input));
 }
