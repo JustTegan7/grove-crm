@@ -26,7 +26,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { canSeeAll, requireRole, type Ctx } from "./ctx";
 import { activityRow, applyEffects, openTasksFor, toState } from "./effects";
-import { onSigned } from "./workflows";
+import { onSelectionChanged, onSigned } from "./workflows";
 import { loadMembers, loadStages, loadSteps } from "./workspace";
 import { makeUndo, snapshot, undoForEffects } from "./undo";
 
@@ -206,9 +206,17 @@ export async function updateContact(ctx: Ctx, raw: unknown) {
     .where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id)));
   // The first time a launch date is set, record the launch. Changing it later is just an edit.
   const launched = !row.launchDate && typeof fields.launchDate === "string" && fields.launchDate;
+  // A new package or add-ons can add or remove steps in a running workflow.
+  const sameAddOns = fields.addOns === undefined || [...fields.addOns].sort().join("|") === [...row.addOns].sort().join("|");
+  const selectionChanged = ("tier" in fields && fields.tier !== row.tier) || !sameAddOns;
+  const afterSave = async () => {
+    if (!selectionChanged) return "Saved.";
+    const note = await onSelectionChanged(ctx, { ...row, tier: "tier" in fields ? (fields.tier ?? null) : row.tier, addOns: fields.addOns ?? row.addOns });
+    return note ? `Saved. ${note}` : "Saved.";
+  };
   if (!launched) {
     await update;
-    return { message: "Saved." };
+    return { message: await afterSave() };
   }
   await db().batch([
     update,
@@ -217,7 +225,7 @@ export async function updateContact(ctx: Ctx, raw: unknown) {
       .values(activityRow(ctx, id, { type: "system", action: "site.launched", body: `Website launched ${launched}`, dedupeKey: dedupeKeys.siteLaunched(id) }))
       .onConflictDoNothing(),
   ]);
-  return { message: "Saved." };
+  return { message: await afterSave() };
 }
 
 export async function moveStage(ctx: Ctx, raw: unknown) {

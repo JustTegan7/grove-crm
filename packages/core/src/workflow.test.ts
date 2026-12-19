@@ -75,3 +75,52 @@ describe("assigneeFor", () => {
     expect(assigneeFor(step, "rep", "starter")).toEqual({ ownerId: "starter", followsOwner: false });
   });
 });
+
+import { blankWorkflow, mergeStarter, reselect, selectionFor, stepApplies } from "./workflow";
+
+describe("packages and add-ons", () => {
+  it("match a business by tier name, ignoring case and spaces, and keep only known add-ons", () => {
+    expect(selectionFor(def, { tier: "Growth", addOns: ["online_store", "made_up"] })).toEqual({ packageKey: "growth", addOns: ["online_store"] });
+    expect(selectionFor(def, { tier: "ultra lite", addOns: [] }).packageKey).toBe("ultra_lite");
+    expect(selectionFor(def, { tier: null, addOns: [] }).packageKey).toBeNull();
+  });
+  it("a package limit leaves the step in when no package is set, so no work silently disappears", () => {
+    const seo = def.steps.find((s) => s.key === "seo_setup")!;
+    expect(stepApplies(seo, { packageKey: null, addOns: [] })).toBe(true);
+    expect(stepApplies(seo, { packageKey: "basic", addOns: [] })).toBe(false);
+    expect(stepApplies(seo, { packageKey: "elite", addOns: [] })).toBe(true);
+    const store = def.steps.find((s) => s.key === "store_setup")!;
+    expect(stepApplies(store, { packageKey: null, addOns: [] })).toBe(false);
+    expect(stepApplies(store, { packageKey: "basic", addOns: ["online_store"] })).toBe(true);
+  });
+  it("skip steps outside the package at the start", () => {
+    const s = initialStatuses(def, "signed", { packageKey: "basic", addOns: [] });
+    expect(Object.entries(s).filter(([, v]) => v === "skipped").map(([k]) => k).sort()).toEqual(["booking_setup", "build_demo", "business_profile", "demo_followup", "seo_setup", "store_setup"]);
+  });
+  it("re-plan when the package changes, never touching finished steps or the demo skip", () => {
+    const start = initialStatuses(def, "signed", { packageKey: "basic", addOns: [] });
+    const r = reselect(def, { ...start, kickoff: "done" }, "signed", { packageKey: "elite", addOns: ["booking"] });
+    expect(r.restored.sort()).toEqual(["booking_setup", "business_profile", "seo_setup"]);
+    expect(r.statuses.build_demo).toBe("skipped");
+    expect(r.statuses.kickoff).toBe("done");
+    const down = reselect(def, { ...r.statuses, seo_setup: "ready" }, "signed", { packageKey: "basic", addOns: [] });
+    expect(down.dropped.sort()).toEqual(["booking_setup", "business_profile", "seo_setup"]);
+  });
+  it("reject steps that name unknown packages or add-ons", () => {
+    const bad = structuredClone(def);
+    bad.steps[0].forAddOns = ["nope"];
+    expect(() => workflowDef.parse(bad)).toThrow(/unknown add-on/);
+  });
+  it("merging the starter adds what is missing and changes nothing that exists", () => {
+    const mine = structuredClone(def);
+    mine.steps = mine.steps.filter((s) => !["seo_setup", "store_setup"].includes(s.key));
+    mine.packages = mine.packages.filter((p) => p.key !== "elite");
+    mine.steps[0].title = "My own title";
+    const merged = mergeStarter(mine, def);
+    expect(merged.steps.map((s) => s.key)).toEqual(expect.arrayContaining(["seo_setup", "store_setup"]));
+    expect(merged.packages.map((p) => p.key)).toContain("elite");
+    expect(merged.steps[0].title).toBe("My own title");
+    // A blank workflow lacks the starter's phases, so nothing that cannot fit is added.
+    expect(mergeStarter(blankWorkflow, def).steps.map((s) => s.key)).toEqual(["first_step"]);
+  });
+});

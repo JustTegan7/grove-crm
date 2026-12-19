@@ -1,0 +1,1 @@
+ALTER TABLE "contacts" ADD COLUMN IF NOT EXISTS "add_ons" text[] DEFAULT '{}'::text[] NOT NULL;

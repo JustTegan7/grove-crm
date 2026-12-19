@@ -24,7 +24,8 @@ import type { Ctx } from "./ctx";
 import { assignOwner, moveStage } from "./contacts";
 import { completeTask, deleteTask, listOpenTasks, reassignTask, setTaskBlocked } from "./tasks";
 import { applyUndo } from "./undo";
-import { getRunView, requestDemo, saveWorkflowSettings } from "./workflows";
+import { updateContact } from "./contacts";
+import { createBlankWorkflow, getRunView, getWorkflowEditor, requestDemo, saveWorkflow, saveWorkflowSettings } from "./workflows";
 
 const WS = "00000000-0000-7000-8000-0000000000a1";
 const S = { new: "00000000-0000-7000-8000-0000000000b1", contacted: "00000000-0000-7000-8000-0000000000b2", client: "00000000-0000-7000-8000-0000000000b3", dnc: "00000000-0000-7000-8000-0000000000b4" };
@@ -147,6 +148,10 @@ describe("fulfillment workflow, demo to launch", () => {
     await completeTask(boss, { id: (await taskFor(BIZ, "client_review")).id });
     await completeTask(dev, { id: (await taskFor(BIZ, "launch_domain")).id });
     await completeTask(dev, { id: (await taskFor(BIZ, "launch_checks")).id });
+    // No tier set, so package-only steps stay in rather than silently dropping work.
+    await completeTask(boss, { id: (await taskFor(BIZ, "business_profile")).id });
+    await completeTask(dev, { id: (await taskFor(BIZ, "seo_setup")).id });
+    expect(await taskFor(BIZ, "store_setup")).toBeUndefined();
     const live = await taskFor(BIZ, "go_live");
     const r = await completeTask(dev, { id: live.id, url: "https://mooncafe.com" });
     expect(r.message).toMatch(/Workflow finished/);
@@ -168,7 +173,9 @@ describe("fulfillment workflow, demo to launch", () => {
     await moveStage(rep, { id: BIZ2, stageId: S.client });
     const view = await getRunView(rep, BIZ2);
     const all = view.run!.phases.flatMap((p) => p.steps);
-    expect(all.filter((s) => s.status === "skipped").map((s) => s.key)).toEqual(["build_demo", "demo_followup"]);
+    expect(all.filter((s) => s.status === "skipped" && !s.notInPackage).map((s) => s.key)).toEqual(["build_demo", "demo_followup"]);
+    // No add-ons picked, so add-on steps are out.
+    expect(all.filter((s) => s.notInPackage).map((s) => s.key)).toEqual(["store_setup", "booking_setup"]);
     expect(all.filter((s) => s.status === "ready").map((s) => s.key)).toEqual(["kickoff", "brand_assets", "domain_access"]);
   });
 
@@ -180,5 +187,62 @@ describe("fulfillment workflow, demo to launch", () => {
     const t = mine.find((x) => x.contactId === BIZ3)!;
     expect(t).toMatchObject({ needsUrl: "demo", workflowStepKey: "build_demo" });
     await expect(deleteTask(dev, { id: t.id })).rejects.toThrow(/workflow step/);
+  });
+
+  it("package and add-ons decide the steps, and changing them mid-run adds or removes work", async () => {
+    const BIZ4 = "00000000-0000-7000-8000-0000000000c4";
+    await db().insert(contacts).values({ id: BIZ4, workspaceId: WS, name: "Basic Bakery", stageId: S.contacted, ownerId: "rep", tier: "Basic" });
+    await moveStage(rep, { id: BIZ4, stageId: S.client });
+    for (const key of ["kickoff", "brand_assets", "domain_access"]) await completeTask(rep, { id: (await taskFor(BIZ4, key)).id });
+    let steps = (await getRunView(rep, BIZ4)).run!.phases.flatMap((p) => p.steps);
+    expect(steps.filter((x) => x.notInPackage).map((x) => x.key).sort()).toEqual(["booking_setup", "business_profile", "seo_setup", "store_setup"]);
+    expect(await taskFor(BIZ4, "build_site")).toBeTruthy();
+
+    // Upgrade to Elite with an online store while the build is underway.
+    const [row] = await db().select().from(contacts).where(eq(contacts.id, BIZ4));
+    const saved = await updateContact(rep, { id: BIZ4, name: row.name, tier: "Elite", addOns: "online_store" });
+    expect(saved.message).toMatch(/steps added/);
+    // Nobody was set for this step, so it goes to whoever started the workflow (rep moved it to Client).
+    expect(await taskFor(BIZ4, "store_setup")).toMatchObject({ ownerId: "rep", followsOwner: false });
+    steps = (await getRunView(rep, BIZ4)).run!.phases.flatMap((p) => p.steps);
+    expect(steps.find((x) => x.key === "seo_setup")?.status).toBe("waiting");
+    expect((await getRunView(rep, BIZ4)).run?.packageLabel).toBe("Elite");
+
+    // Dropping the store removes its open task; finished work is never undone.
+    const back = await updateContact(rep, { id: BIZ4, name: row.name, tier: "Elite", addOns: "" });
+    expect(back.message).toMatch(/steps removed/);
+    expect(await taskFor(BIZ4, "store_setup")).toBeUndefined();
+    expect(await taskFor(BIZ4, "build_site")).toBeTruthy();
+  });
+
+  it("the editor: owners and managers only, people must be on the team, and the result must be valid", async () => {
+    const { workflow } = await getWorkflowEditor(boss);
+    const def = structuredClone(workflow!.def);
+    await expect(saveWorkflow(rep, { name: "W", definition: def })).rejects.toThrow(/access/);
+    def.steps[0].assign = { to: "user", userId: "stranger" };
+    await expect(saveWorkflow(boss, { name: "W", definition: def })).rejects.toThrow(/not on this team/);
+    def.steps[0].assign = { to: "user", userId: "dev" };
+    def.steps[0].forPackages = ["platinum"];
+    await expect(saveWorkflow(boss, { name: "W", definition: def })).rejects.toThrow(/unknown package/);
+    def.steps[0].forPackages = [];
+    def.packages.push({ key: "platinum", label: "Platinum" });
+    await saveWorkflow(boss, { name: "Renamed", definition: def });
+    const after = await getWorkflowEditor(boss);
+    expect(after.workflow?.name).toBe("Renamed");
+    expect(after.workflow?.def.packages.map((p) => p.key)).toContain("platinum");
+    expect(after.canAddStarter).toBe(false);
+  });
+
+  it("other industries get no starter but can build their own from blank", async () => {
+    const WS2 = "00000000-0000-7000-8000-0000000000a2";
+    await db().insert(workspaces).values({ id: WS2, name: "Plumbers", template: "small_business" });
+    await db().insert(memberships).values({ workspaceId: WS2, userId: "boss", role: "owner" });
+    const other: Ctx = { ...boss, workspace: { ...ws, id: WS2 } };
+    expect((await getWorkflowEditor(other)).workflow).toBeNull();
+    await createBlankWorkflow(other);
+    const { workflow } = await getWorkflowEditor(other);
+    expect(workflow?.def.steps.map((x) => x.key)).toEqual(["first_step"]);
+    // Evergreen's workflow is untouched.
+    expect((await getWorkflowEditor(boss)).workflow?.name).toBe("Renamed");
   });
 });

@@ -81,7 +81,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="order-2 lg:order-1">
-          <ProfileForm contact={c} isClient={stage?.checkinDays != null} />
+          <ProfileForm contact={c} isClient={stage?.checkinDays != null} addOnOptions={workflow.addOns} />
         </div>
 
         <div className="order-1 space-y-6 lg:order-2">

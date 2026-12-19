@@ -33,6 +33,11 @@ export const contactFields = {
     .optional()
     .or(z.literal("").transform(() => undefined))
     .transform((v) => v ?? null),
+  // Add-on keys. The web form sends them joined with "|"; the phone app may send an array.
+  addOns: z
+    .union([z.array(z.string()), z.string()])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : (Array.isArray(v) ? v : v.split("|")).map((x) => x.trim()).filter((x) => /^[a-z0-9_]{1,40}$/.test(x)).slice(0, 40))),
   siteUrl: optText(300),
   launchDate: ymd.optional().or(z.literal("").transform(() => undefined)).transform((v) => v ?? null),
   checkinFrequencyDays: z.coerce.number().int().min(7).max(365).optional().or(z.literal("").transform(() => undefined)).transform((v) => v ?? null),
