@@ -244,6 +244,7 @@ export function LeadMap({ data, stages, members, meId, canSeeAll }: { data: Data
     f.set("contactId", p.id);
     f.set("type", "note");
     f.set("body", "Stopped by in person");
+    f.set("action", "visit");
     act(() => logActivityAction(f));
   }
 

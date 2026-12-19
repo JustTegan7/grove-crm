@@ -140,7 +140,7 @@ export async function applyUndo(ctx: Ctx, token: unknown) {
     queries.push(d.update(tasks).set({ deletedAt: null }).where(and(eq(tasks.workspaceId, ws), inArray(tasks.id, p.restoreTaskIds))));
   }
   if (p.reopenTaskId) {
-    queries.push(d.update(tasks).set({ doneAt: null }).where(and(eq(tasks.workspaceId, ws), eq(tasks.id, p.reopenTaskId))));
+    queries.push(d.update(tasks).set({ doneAt: null, completedBy: null }).where(and(eq(tasks.workspaceId, ws), eq(tasks.id, p.reopenTaskId))));
   }
   if (p.taskDue) {
     queries.push(
