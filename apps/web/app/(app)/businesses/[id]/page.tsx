@@ -160,7 +160,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
             <LogBox contactId={c.id} />
             <ol className="space-y-3 border-l border-line pl-4">
               {history.map((a) => {
-                const who = members.find((m) => m.id === a.actorId)?.name;
+                const who = members.find((m) => m.id === a.actorId)?.name ?? (a.origin === "automated" ? "Automatic" : undefined);
                 return (
                   <li key={a.id} className="text-sm">
                     <p>

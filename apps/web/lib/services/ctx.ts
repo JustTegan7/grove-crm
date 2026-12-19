@@ -18,6 +18,11 @@ export interface Ctx {
   workspace: { id: string; name: string; timezone: string; visibility: Visibility; emailFooter: string | null };
   /** YYYY-MM-DD in the user's (or workspace's) time zone. */
   today: string;
+  /**
+   * True when Grove acts on its own (cron sends, reply detection, website demo requests). userId is then the
+   * person it acts for, but activities are recorded as automated with no actor, so they never count as anyone's work.
+   */
+  automated?: boolean;
 }
 
 export class ForbiddenError extends Error {}

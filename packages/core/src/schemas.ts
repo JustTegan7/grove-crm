@@ -86,11 +86,7 @@ export const createReminderInput = z.object({
   note: optText(1000),
 });
 
-export const logActivityInput = z.object({
-  contactId: z.string().uuid(),
-  type: z.enum(["call", "text", "email", "note"]),
-  body: z.string().trim().min(1).max(5000),
-});
+// logActivityInput lives in activity.ts with the rest of activity tracking.
 
 export const updateTaskInput = z.object({
   id: z.string().uuid(),

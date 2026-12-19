@@ -113,6 +113,13 @@
       "when": 1797387860223,
       "tag": "0015_contacts_city",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797713974066,
+      "tag": "0016_activity_tracking",
+      "breakpoints": true
     }
   ]
 }

@@ -6,6 +6,8 @@ import {
   claimTask,
   assignOwnerInput,
   createContactInput,
+  checkOccurredOn,
+  dedupeKeys,
   idInput,
   logActivityInput,
   moveStageInput,
@@ -23,7 +25,7 @@ import {
 import { z } from "zod";
 import { db } from "../db";
 import { canSeeAll, requireRole, type Ctx } from "./ctx";
-import { applyEffects, openTasksFor, toState } from "./effects";
+import { activityRow, applyEffects, openTasksFor, toState } from "./effects";
 import { loadMembers, loadStages, loadSteps } from "./workspace";
 import { makeUndo, snapshot, undoForEffects } from "./undo";
 
@@ -156,7 +158,7 @@ export async function getContact(ctx: Ctx, id: string) {
     db()
       .select()
       .from(activities)
-      .where(and(eq(activities.contactId, id), eq(activities.workspaceId, ctx.workspace.id), isNull(activities.deletedAt)))
+      .where(and(eq(activities.contactId, id), eq(activities.workspaceId, ctx.workspace.id), isNull(activities.deletedAt), eq(activities.onTimeline, true)))
       .orderBy(desc(activities.createdAt))
       .limit(100),
   ]);
@@ -189,18 +191,31 @@ export async function createContact(ctx: Ctx, raw: CreateContactInput | Record<s
     .returning();
 
   const fx = onCreate(toState(row), stage, steps, ctx.today);
-  fx.activities.unshift({ type: "system", body: `Added to ${stage.label}` });
+  fx.activities.unshift({ type: "system", action: "lead.created", body: `Added to ${stage.label}` });
   await applyEffects(ctx, row.id, fx);
   return { id: row.id, message: fx.message || "Business added." };
 }
 
 export async function updateContact(ctx: Ctx, raw: unknown) {
   const { id, ...fields } = updateContactInput.parse(raw);
-  await getRow(ctx, id);
-  await db()
+  const row = await getRow(ctx, id);
+  const update = db()
     .update(contacts)
     .set(fields)
     .where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id)));
+  // The first time a launch date is set, record the launch. Changing it later is just an edit.
+  const launched = !row.launchDate && typeof fields.launchDate === "string" && fields.launchDate;
+  if (!launched) {
+    await update;
+    return { message: "Saved." };
+  }
+  await db().batch([
+    update,
+    db()
+      .insert(activities)
+      .values(activityRow(ctx, id, { type: "system", action: "site.launched", body: `Website launched ${launched}`, dedupeKey: dedupeKeys.siteLaunched(id) }))
+      .onConflictDoNothing(),
+  ]);
   return { message: "Saved." };
 }
 
@@ -234,7 +249,13 @@ export async function assignOwner(ctx: Ctx, raw: unknown) {
     .select({ id: tasks.id, ownerId: tasks.ownerId })
     .from(tasks)
     .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt)));
+  if (ownerId === row.ownerId && !row.unclaimed) return { message: "Owner updated." };
   const at = new Date();
+  const name = (await loadMembers(ctx.workspace.id)).find((m) => m.id === ownerId)?.name ?? "a teammate";
+  const events = [
+    activityRow(ctx, id, { type: "system", action: "lead.assigned", body: `Assigned to ${name}` }),
+    ...open.filter((t) => t.ownerId !== ownerId).map((t) => activityRow(ctx, id, { type: "system", action: "task.reassigned", body: `Task moved to ${name}`, taskId: t.id, onTimeline: false })),
+  ];
   await db().batch([
     db().update(contacts).set({ ownerId, unclaimed: false, updatedAt: at }).where(and(eq(contacts.id, id), eq(contacts.workspaceId, ctx.workspace.id))),
     // Open tasks follow the record's owner.
@@ -242,17 +263,43 @@ export async function assignOwner(ctx: Ctx, raw: unknown) {
       .update(tasks)
       .set({ ownerId })
       .where(and(eq(tasks.contactId, id), eq(tasks.workspaceId, ctx.workspace.id), isNull(tasks.doneAt), isNull(tasks.deletedAt))),
+    db().insert(activities).values(events),
   ]);
-  return { message: "Owner updated.", undo: makeUndo(ctx, { contactId: id, before: snapshot(row), after: at.toISOString(), taskOwners: open }) };
+  return {
+    message: "Owner updated.",
+    undo: makeUndo(ctx, { contactId: id, before: snapshot(row), after: at.toISOString(), taskOwners: open, activityIds: events.map((e) => e.id) }),
+  };
 }
 
+/**
+ * Log something a person did: a call, text, email, visit or meeting, a demo, onboarding or launch. It can be
+ * on an earlier day (occurredOn, up to 30 days back) and, with no business, something done outside Grove.
+ * A clientId from the app makes a retried request count once.
+ */
 export async function logActivity(ctx: Ctx, raw: unknown) {
   const input = logActivityInput.parse(raw);
-  await getRow(ctx, input.contactId);
-  await db().batch([
-    db().insert(activities).values({ ...input, workspaceId: ctx.workspace.id, actorId: ctx.userId }),
-    db().update(contacts).set({ lastActivityAt: new Date() }).where(eq(contacts.id, input.contactId)),
-  ]);
+  const bad = checkOccurredOn(input.occurredOn, ctx.today);
+  if (bad) throw new Error(bad);
+  if (input.contactId) await getRow(ctx, input.contactId);
+  const row = {
+    ...activityRow(ctx, input.contactId ?? null, {
+      type: input.type,
+      action: input.action,
+      origin: "human",
+      body: input.body,
+      dedupeKey: input.clientId ? dedupeKeys.manualLog(ctx.userId, input.clientId) : undefined,
+      onTimeline: Boolean(input.contactId),
+    }),
+    // A person logging by hand is always the actor, even when called from an automated context.
+    actorId: ctx.userId,
+    occurredOn: input.occurredOn ?? null,
+  };
+  const insert = db().insert(activities).values(row).onConflictDoNothing();
+  if (!input.contactId) {
+    await insert;
+    return { message: "Logged." };
+  }
+  await db().batch([insert, db().update(contacts).set({ lastActivityAt: new Date() }).where(and(eq(contacts.id, input.contactId), eq(contacts.workspaceId, ctx.workspace.id)))]);
   return { message: "Logged." };
 }
 
@@ -325,7 +372,16 @@ export async function claimContact(ctx: Ctx, raw: unknown) {
     .returning();
   if (!row) throw new Error("Someone already claimed this lead.");
   const open = await openTasksFor(ctx, id);
-  const fx = { createTasks: open.length ? [] : [claimTask(row, ctx.userId, ctx.today)], cancelTaskIds: [], contactPatch: {}, activities: [{ type: "system" as const, body: `Claimed by ${ctx.name}` }], message: "Lead claimed. It is yours." };
+  const fx = {
+    createTasks: open.length ? [] : [claimTask(row, ctx.userId, ctx.today)],
+    cancelTaskIds: [],
+    contactPatch: {},
+    activities: [
+      { type: "system" as const, action: "lead.claimed", body: `Claimed by ${ctx.name}` },
+      ...open.map((t) => ({ type: "system" as const, action: "task.reassigned", body: `Task moved to ${ctx.name}`, taskId: t.id, onTimeline: false })),
+    ],
+    message: "Lead claimed. It is yours.",
+  };
   await applyEffects(ctx, id, fx, [
     db()
       .update(tasks)

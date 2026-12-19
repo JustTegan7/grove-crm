@@ -61,11 +61,24 @@ export interface NewTask {
   ownerId: string;
 }
 
+export interface EffectActivity {
+  type: "stage" | "system" | "reply" | "email" | "note" | "call" | "text";
+  body: string;
+  /** Key from ACTIVITY_ACTIONS (activity.ts). Optional for plain system notes. */
+  action?: string;
+  /** Defaults to the caller: "automated" when Grove acted on its own, otherwise "human". */
+  origin?: "human" | "automated";
+  taskId?: string;
+  dedupeKey?: string;
+  /** Defaults to true. False keeps report-only events off the business timeline. */
+  onTimeline?: boolean;
+}
+
 export interface Effects {
   createTasks: NewTask[];
   cancelTaskIds: string[];
   contactPatch: Partial<Omit<ContactState, "id" | "ownerId">>;
-  activities: { type: "stage" | "system" | "reply" | "email" | "note"; body: string }[];
+  activities: EffectActivity[];
   /** Plain-language note for the UI toast. */
   message: string;
 }
