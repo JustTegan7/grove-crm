@@ -61,6 +61,8 @@ export const MULTI_FIELDS: ReadonlySet<ImportField> = new Set(IMPORT_FIELDS.filt
 
 // Order matters: the first match wins, so the specific patterns come before the broad ones.
 const GUESSES: [RegExp, ImportField][] = [
+  // A column about notes is notes, even when it names a phone, a contact or a social ("Last contact notes", "Phone notes").
+  [/\bnotes?\b|\bcomments?\b/i, "notes"],
   [/^(business|company|biz|account)?\s*(name)$|^business$|^company$/i, "name"],
   [/assigned|sales\s*(rep|person)|^rep$|^(lead|account)\s*owner$|handled\s*by|^salesperson$/i, "owner"],
   [/last\s*(contact|contacted|touch|call|called|spoke|reach)|contacted\s*on|last\s*activity/i, "lastContacted"],
@@ -210,6 +212,70 @@ export function guessStage(value: string, stages: StageDef[]): string {
   return hit?.id ?? "";
 }
 
+// ---------- Merge choices ----------
+
+/** Fields an import may write on a business already in Grove. Owner, stage, cadence, tasks and history are never touched. */
+export const FILLABLE_FIELDS = ["niche", "contactName", "contactRole", "phone", "email", "website", "social", "address", "source", "siteUrl", "tier", "launchDate", "checkinDays"] as const;
+export type FillableField = (typeof FILLABLE_FIELDS)[number];
+export const FILL_LABELS: Record<FillableField | "notes", string> = {
+  niche: "Niche",
+  contactName: "Contact name",
+  contactRole: "Role",
+  phone: "Phone",
+  email: "Email",
+  website: "Website",
+  social: "Socials",
+  address: "Address",
+  source: "Source",
+  siteUrl: "Live site",
+  tier: "Plan",
+  launchDate: "Launch date",
+  checkinDays: "Check-in frequency",
+  notes: "Notes",
+};
+
+/** Import-wide choice for rows that match a business already in Grove. "review" is the recommended default. */
+export const MERGE_STRATEGIES = ["review", "fill", "preferImported", "skip"] as const;
+export type MergeStrategy = (typeof MERGE_STRATEGIES)[number];
+export const MERGE_STRATEGY_LABELS: Record<MergeStrategy, { label: string; hint: string }> = {
+  review: { label: "Fill missing info and review conflicts", hint: "Empty fields are filled. Where both have a value, Grove keeps its own unless you pick the file's. Recommended." },
+  fill: { label: "Fill missing info only", hint: "Only empty fields are filled. Nothing already in Grove changes." },
+  preferImported: { label: "Prefer the file's info", hint: "Values in the file replace Grove's. Empty cells never erase anything." },
+  skip: { label: "Skip businesses already in Grove", hint: "Only new businesses are added." },
+};
+
+/** What to do with notes on a business already in Grove. */
+export const NOTES_MODES = ["append", "keep", "replace"] as const;
+export type NotesMode = (typeof NOTES_MODES)[number];
+export const NOTES_MODE_LABELS: Record<NotesMode, string> = {
+  append: "Add the file's notes under Grove's",
+  keep: "Keep Grove's notes",
+  replace: "Replace Grove's notes with the file's",
+};
+
+/** Per-row choice. merge, fill, replace and keep apply to a matched business; skip and create work on any match. */
+export const LEAD_ACTIONS = ["merge", "fill", "replace", "keep", "skip", "create"] as const;
+export type LeadAction = (typeof LEAD_ACTIONS)[number];
+export const LEAD_ACTION_LABELS: Record<LeadAction, string> = {
+  merge: "Merge (fill blanks, pick per field)",
+  fill: "Fill missing info only",
+  replace: "Replace with the file's info",
+  keep: "Keep Grove's info",
+  skip: "Skip this row",
+  create: "Add as a new business",
+};
+const STRATEGY_ACTION: Record<MergeStrategy, LeadAction> = { review: "merge", fill: "fill", preferImported: "replace", skip: "skip" };
+
+export const rowDecisionInput = z.object({
+  action: z.enum(LEAD_ACTIONS).optional(),
+  /** For a possible match: a business id, or "row:<n>" for an earlier row in the same file. */
+  targetId: z.string().max(80).optional(),
+  /** Per field on a conflict: keep Grove's value or use the file's. */
+  fields: z.partialRecord(z.enum(FILLABLE_FIELDS), z.enum(["existing", "imported"])).optional(),
+  notes: z.enum(NOTES_MODES).optional(),
+});
+export type RowDecision = z.infer<typeof rowDecisionInput>;
+
 // ---------- Input schema ----------
 
 export const importOptionsInput = z.object({
@@ -221,10 +287,24 @@ export const importOptionsInput = z.object({
   stageMap: z.record(z.string(), z.string()).default({}),
   /** "Assigned to" value (lowercased) to member id, or "" for the default owner. */
   ownerMap: z.record(z.string(), z.string()).default({}),
-  /** Duplicates fill in fields that are empty on the business already in Grove (on unless false). Nothing is overwritten. */
+  /** Older switch. false means skip businesses already in Grove. Ignored when strategy is set. */
   fillDuplicates: z.boolean().optional(),
+  strategy: z.enum(MERGE_STRATEGIES).optional(),
+  notesMode: z.enum(NOTES_MODES).optional(),
+  /** Row number (as text) to that row's choice. Overrides the import-wide strategy. */
+  decisions: z
+    .record(z.string(), rowDecisionInput)
+    .default({})
+    .refine((d) => Object.keys(d).length <= IMPORT_MAX_ROWS, "Too many row choices."),
 });
-export type ImportOptions = z.infer<typeof importOptionsInput>;
+export type ImportOptions = z.input<typeof importOptionsInput>;
+/** Options after validation, with defaults filled in. */
+export type ParsedImportOptions = z.output<typeof importOptionsInput>;
+
+/** The import-wide strategy in effect, honoring the older fillDuplicates switch. */
+export function effectiveStrategy(o: Pick<ImportOptions, "strategy" | "fillDuplicates">): MergeStrategy {
+  return o.strategy ?? (o.fillDuplicates === false ? "skip" : "review");
+}
 
 // ---------- Planning ----------
 
@@ -252,72 +332,207 @@ export interface ImportRow {
   followUpOn: Ymd | null;
   stageId: string;
   ownerId: string;
+  /** Later rows in the same file that were the same business and were combined into this one. */
+  combined?: number[];
 }
 
-/** Fields a duplicate row may fill in when they are empty on the business already in Grove. */
-export const FILLABLE_FIELDS = ["niche", "contactName", "contactRole", "phone", "email", "website", "social", "address", "source", "siteUrl", "tier", "launchDate", "checkinDays"] as const;
-export type FillableField = (typeof FILLABLE_FIELDS)[number];
-export const FILL_LABELS: Record<FillableField | "notes", string> = {
-  niche: "Niche",
-  contactName: "Contact name",
-  contactRole: "Role",
-  phone: "Phone",
-  email: "Email",
-  website: "Website",
-  social: "Socials",
-  address: "Address",
-  source: "Source",
-  siteUrl: "Live site",
-  tier: "Plan",
-  launchDate: "Launch date",
-  checkinDays: "Check-in frequency",
-  notes: "Notes",
+/** A business already in Grove. Only name and phone are needed to spot matches; the rest drives merging. */
+export type ExistingContact = {
+  id?: string;
+  name: string;
+  phone: string | null;
+  notes?: string | null;
+  address?: string | null;
+  /** updated_at as text, so a write can check nobody changed the business since it was read. */
+  updatedAt?: string | null;
+} & Partial<Record<FillableField, string | number | null>>;
+
+export type RowOutcome = "created" | "updated" | "unchanged" | "skipped" | "failed";
+export const ROW_OUTCOMES: readonly RowOutcome[] = ["created", "updated", "unchanged", "skipped", "failed"];
+export const ROW_OUTCOME_LABELS: Record<RowOutcome, string> = {
+  created: "New businesses",
+  updated: "Existing updated",
+  unchanged: "Existing unchanged",
+  skipped: "Skipped",
+  failed: "Failed",
 };
 
-/** A business already in Grove. Only id, name and phone are needed to spot duplicates; the rest lets duplicates fill blanks. */
-export type ExistingContact = { id?: string; name: string; phone: string | null; notes?: string | null } & Partial<Record<FillableField, string | number | null>>;
+/** Exactly one per input row (blank rows included), so the totals always add up. */
+export interface RowResult {
+  line: number;
+  name: string;
+  outcome: RowOutcome;
+  reason: string;
+  contactId?: string;
+  /** Set on rows that still need a choice (possible matches). */
+  needsReview?: boolean;
+}
+
+export interface FieldConflict {
+  field: FillableField;
+  label: string;
+  existing: string;
+  imported: string;
+  use: "existing" | "imported" | "merged";
+}
+
+/** One business already in Grove that rows in the file match, shown side by side on the review step. */
+export interface MatchReview {
+  line: number;
+  contactId: string;
+  existingName: string;
+  importedName: string;
+  matchedBy: string;
+  action: LeadAction;
+  conflicts: FieldConflict[];
+  fills: { field: FillableField; label: string; imported: string }[];
+  notes: { mode: NotesMode; existing: string; imported: string; result: NotesChange };
+  combined: number[];
+}
+
+/** A row that might be a business already in Grove (or an earlier row), where a wrong guess would merge two businesses. */
+export interface AmbiguousMatch {
+  line: number;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  reason: string;
+  candidates: { id: string; name: string; phone: string | null; address: string | null }[];
+}
+
+export type NotesChange = "appended" | "replaced" | "filled" | null;
 
 export interface ImportUpdate {
   id: string;
   name: string;
-  /** Only fields that were empty before. */
+  line: number;
+  /** Every row that fed this update. */
+  lines: number[];
+  /** Only fields that change. */
   patch: Partial<Record<FillableField, string | number>>;
-  /** Text to add under the existing notes. */
-  addNotes: string[];
+  /** The full new notes when they change. */
+  notes?: string;
+  notesChange: NotesChange;
+  previousNotes: string | null;
   filled: string[];
+  /** Fields where Grove's value was replaced, with the old value, for the activity log. */
+  replaced: { label: string; from: string; to: string }[];
+  expectedUpdatedAt: string | null;
 }
 
 export interface ImportPlan {
   create: ImportRow[];
-  /** Existing businesses that duplicates fill in. */
   updates: ImportUpdate[];
-  duplicates: { line: number; name: string; reason: string; filled: string[] }[];
+  reviews: MatchReview[];
+  ambiguous: AmbiguousMatch[];
+  /** One result per input row, in file order. */
+  rows: RowResult[];
+  /** Rows that failed validation (also in rows). */
   errors: { line: number; error: string }[];
 }
 
 const isBlank = (v: unknown) => v == null || (typeof v === "string" && !v.trim());
+const str = (v: unknown) => (v == null ? "" : String(v));
 
-/**
- * Copies values from a duplicate row into empty fields of the target. Never overwrites.
- * Notes are added unless the target already contains that text. Returns the labels filled.
- */
-export function fillBlanks(target: Record<string, unknown>, row: ImportRow, notesKey: "notes" | "addNotes"): string[] {
-  const filled: string[] = [];
-  for (const f of FILLABLE_FIELDS) {
-    const v = row[f];
-    if (!isBlank(v) && isBlank(target[f])) {
-      target[f] = v;
-      filled.push(FILL_LABELS[f]);
+/** Business name for matching: case, punctuation, "&", a leading "The" and trailing LLC, Inc, Co and similar don't count. */
+export function looseName(v: string | null | undefined): string {
+  const base = normalizeName(v)
+    .replace(/&/g, " and ")
+    .replace(/['’`]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const trimmed = base.replace(/^the /, "").replace(/ (llc|inc|co|corp|corporation|company|ltd|pllc)$/, "").trim();
+  return (trimmed || base).replace(/ /g, "");
+}
+
+/** Line endings to \n, trailing spaces off each line, ends trimmed. Blank lines inside are kept. */
+export function normalizeNotes(v: string | null | undefined): string {
+  return (v ?? "").replace(/\r\n?/g, "\n").split("\n").map((l) => l.replace(/\s+$/, "")).join("\n").trim();
+}
+
+const noteLines = (v: string) => normalizeNotes(v).split("\n").map((l) => l.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
+
+/** True when every line of `add` already appears in `have`, in order and back to back. Spacing and case don't count. */
+export function notesContain(have: string | null | undefined, add: string | null | undefined): boolean {
+  const a = noteLines(add ?? "");
+  if (!a.length) return true;
+  const h = noteLines(have ?? "");
+  outer: for (let i = 0; i + a.length <= h.length; i++) {
+    for (let j = 0; j < a.length; j++) if (h[i + j] !== a[j]) continue outer;
+    return true;
+  }
+  return false;
+}
+
+export const NOTES_MAX = 10000;
+
+/** Combines notes per the mode. An empty import never erases notes. A blank space in Grove is filled whatever the mode. */
+export function mergeNotes(existing: string | null | undefined, imported: string | null | undefined, mode: NotesMode): { notes: string | null; change: NotesChange } {
+  const have = normalizeNotes(existing);
+  const add = normalizeNotes(imported);
+  if (!add) return { notes: existing ?? null, change: null };
+  if (!have) return { notes: add.slice(0, NOTES_MAX), change: "filled" };
+  if (mode === "keep") return { notes: existing ?? null, change: null };
+  if (mode === "replace") return noteLines(have).join("\n") === noteLines(add).join("\n") ? { notes: existing ?? null, change: null } : { notes: add.slice(0, NOTES_MAX), change: "replaced" };
+  if (notesContain(have, add)) return { notes: existing ?? null, change: null };
+  return { notes: `${have}\n\n${add}`.slice(0, NOTES_MAX), change: "appended" };
+}
+
+const urlKey = (v: string) => v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+const textKey = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Whether two values mean the same thing for a field: phone digits, email case, url scheme and www don't count. */
+export function sameValue(field: FillableField, a: unknown, b: unknown): boolean {
+  if (isBlank(a) || isBlank(b)) return isBlank(a) && isBlank(b);
+  const x = str(a);
+  const y = str(b);
+  if (field === "phone") {
+    const px = normalizePhone(x);
+    const py = normalizePhone(y);
+    return px && py ? px === py : textKey(x) === textKey(y);
+  }
+  if (field === "website" || field === "siteUrl") return urlKey(x) === urlKey(y);
+  if (field === "checkinDays") return Number(x) === Number(y);
+  if (field === "social") return noteLines(x).map(urlKey).join("\n") === noteLines(y).map(urlKey).join("\n");
+  return textKey(x) === textKey(y);
+}
+
+/** Socials from both, one per line, without repeats. Null when the result would be too long. */
+function unionLines(existing: string, imported: string, max: number): string | null {
+  const out = normalizeNotes(existing).split("\n").filter((l) => l.trim());
+  const keys = new Set(out.map((l) => urlKey(l)));
+  for (const l of normalizeNotes(imported).split(/\n|,\s*(?=\S)/)) {
+    const k = urlKey(l);
+    if (k && !keys.has(k)) {
+      keys.add(k);
+      out.push(l.trim());
     }
   }
-  const note = row.notes?.trim();
-  if (note) {
-    const have = notesKey === "notes" ? String(target.notes ?? "") : [String(target.notes ?? ""), ...((target.addNotes as string[]) ?? [])].join("\n");
-    if (!have.includes(note)) {
-      if (notesKey === "notes") target.notes = [target.notes, note].filter(Boolean).join("\n").slice(0, 10000);
-      else target.addNotes = [...((target.addNotes as string[]) ?? []), note];
-      filled.push(FILL_LABELS.notes);
-    }
+  const joined = out.join("\n");
+  return joined.length <= max ? joined : null;
+}
+
+/**
+ * Copies values from a repeat row into empty fields of the row it repeats. Never overwrites:
+ * a different value is kept in the notes as "From row N, Phone: ..." so nothing is lost.
+ * Notes are added unless already there. Returns the labels filled.
+ */
+export function fillBlanks(target: Record<string, unknown>, row: ImportRow): string[] {
+  const filled: string[] = [];
+  const kept: string[] = [];
+  for (const f of FILLABLE_FIELDS) {
+    const v = row[f];
+    if (isBlank(v)) continue;
+    if (isBlank(target[f])) {
+      target[f] = v;
+      filled.push(FILL_LABELS[f]);
+    } else if (!sameValue(f, target[f], v)) kept.push(`From row ${row.line}, ${FILL_LABELS[f]}: ${str(v)}`);
+  }
+  const add = [normalizeNotes(row.notes), ...kept].filter(Boolean).join("\n");
+  const merged = mergeNotes(target.notes as string | null, add, "append");
+  if (merged.change) {
+    target.notes = merged.notes;
+    filled.push(FILL_LABELS.notes);
   }
   return filled;
 }
@@ -337,10 +552,15 @@ const rowSchema = z.object({
   siteUrl: contactFields.siteUrl,
 });
 
+type Group = { key: string; row: ImportRow; lines: number[]; existing: (ExistingContact & { id: string }) | null; matchedBy: string };
+
 /**
- * Turns parsed CSV rows into a plan: what gets created, what is a duplicate,
- * and what has errors. Duplicates are checked against existing contacts and
- * earlier rows in the same file. `line` is the spreadsheet row number (header is row 1).
+ * Turns parsed CSV rows into a plan. Every row gets exactly one outcome: created, updated,
+ * unchanged, skipped or failed. Rows are matched against businesses already in Grove and
+ * earlier rows in the file. A clear match (same name, or same name and phone) follows the
+ * strategy or the row's own choice. A possible match (same phone with a different name, same
+ * name with a different phone, or more than one business) waits for a choice and is skipped
+ * until it gets one. `line` is the spreadsheet row number (header is row 1).
  */
 export function planImport(args: {
   headers: string[];
@@ -352,7 +572,10 @@ export function planImport(args: {
   /** Team member ids. When given, an ownerMap choice outside the team falls back to the default owner. */
   memberIds?: string[];
 }): ImportPlan {
-  const { headers, rows, options, stages, existing, today, memberIds } = args;
+  const { headers, rows, stages, existing, today, memberIds } = args;
+  const options = { stageMap: {}, ownerMap: {}, decisions: {}, ...args.options } as ImportOptions & { stageMap: Record<string, string>; ownerMap: Record<string, string>; decisions: Record<string, RowDecision> };
+  const strategy = effectiveStrategy(options);
+  const defaultNotesMode: NotesMode = options.notesMode ?? "append";
   const col = (f: ImportField) => {
     const i = options.mapping.indexOf(f);
     return i >= 0 && headers[i] !== undefined && !isSensitiveHeader(headers[i]) ? headers[i] : null;
@@ -364,39 +587,74 @@ export function planImport(args: {
   };
   const validStage = new Set(stages.map((s) => s.id));
   const validOwner = (id: string) => (memberIds ? memberIds.includes(id) : true);
-  // Every column mapped to Notes. With more than one, each value is labeled with its column name.
+  const headersFor = (f: ImportField) => headers.filter((h, i) => options.mapping[i] === f && h !== undefined && !isSensitiveHeader(h));
   // Every column mapped to Contact name (like First name and Last name), joined with a space in file order.
-  const contactNameHeaders = headers.filter((h, i) => options.mapping[i] === "contactName" && h !== undefined && !isSensitiveHeader(h));
-  const contactNameOf = (r: Record<string, string>) =>
-    contactNameHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(" ");
+  const contactNameHeaders = headersFor("contactName");
+  const contactNameOf = (r: Record<string, string>) => contactNameHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(" ");
   // Every column mapped to Address (Street, City, State, Zip), joined with commas in file order.
-  const addressHeaders = headers.filter((h, i) => options.mapping[i] === "address" && h !== undefined && !isSensitiveHeader(h));
-  const addressOf = (r: Record<string, string>) =>
-    addressHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(", ");
-  const noteHeaders = headers.filter((h, i) => options.mapping[i] === "notes" && h !== undefined && !isSensitiveHeader(h));
+  const addressHeaders = headersFor("address");
+  const addressOf = (r: Record<string, string>) => addressHeaders.map((h) => (r[h] ?? "").trim()).filter(Boolean).join(", ");
+  // Every column mapped to Notes. With more than one, each value is labeled with its column name. Line breaks are kept.
+  const noteHeaders = headersFor("notes");
   const notesOf = (r: Record<string, string>) => {
-    const parts = noteHeaders.map((h) => [h, (r[h] ?? "").trim()] as const).filter(([, v]) => v);
+    const parts = noteHeaders.map((h) => [h, normalizeNotes(r[h])] as const).filter(([, v]) => v);
     if (noteHeaders.length <= 1) return parts[0]?.[1] ?? "";
-    return parts.map(([h, v]) => `${h}: ${v}`).join("\n");
+    return parts.map(([h, v]) => (v.includes("\n") ? `${h}:\n${v}` : `${h}: ${v}`)).join("\n");
   };
 
-  // Where each name and phone already lives: an existing business (working copy) or a row created earlier in this file.
-  type Target = { kind: "existing"; rec: Record<string, unknown> & { id?: string; name: string } } | { kind: "file"; row: ImportRow };
-  const byName = new Map<string, Target>();
-  const byPhone = new Map<string, Target>();
+  const plan: ImportPlan = { create: [], updates: [], reviews: [], ambiguous: [], rows: [], errors: [] };
+  const result = (line: number, name: string, outcome: RowOutcome, reason: string, extra: Partial<RowResult> = {}) =>
+    plan.rows.push({ line, name, outcome, reason, ...extra });
+
+  // Businesses already in Grove, by loose name and by phone.
+  const byId = new Map<string, ExistingContact & { id: string }>();
+  const existingByName = new Map<string, ExistingContact[]>();
+  const existingByPhone = new Map<string, ExistingContact[]>();
+  const push = (m: Map<string, ExistingContact[]>, k: string, e: ExistingContact) => m.set(k, [...(m.get(k) ?? []), e]);
   for (const e of existing) {
-    const t: Target = { kind: "existing", rec: { ...e } };
-    const n = normalizeName(e.name);
-    if (!byName.has(n)) byName.set(n, t);
+    if (e.id) byId.set(e.id, e as ExistingContact & { id: string });
+    const n = looseName(e.name);
+    if (n) push(existingByName, n, e);
     const ph = normalizePhone(e.phone);
-    if (ph.length >= 7 && !byPhone.has(ph)) byPhone.set(ph, t);
+    if (ph.length >= 7) push(existingByPhone, ph, e);
   }
-  const updates = new Map<string, ImportUpdate>();
-  const plan: ImportPlan = { create: [], updates: [], duplicates: [], errors: [] };
+
+  // Groups: one per business this file touches, new or already in Grove.
+  const groups: Group[] = [];
+  const groupByName = new Map<string, Group>();
+  const groupByPhone = new Map<string, Group>();
+  const groupByLine = new Map<number, Group>();
+  const groupByContact = new Map<string, Group>();
+  const index = (g: Group, name: string, phone: string | null) => {
+    const n = looseName(name);
+    if (n && !groupByName.has(n)) groupByName.set(n, g);
+    const ph = normalizePhone(phone);
+    if (ph.length >= 7 && !groupByPhone.has(ph)) groupByPhone.set(ph, g);
+  };
+  const newGroup = (row: ImportRow, e: Group["existing"], matchedBy: string) => {
+    const g: Group = { key: e ? `c:${e.id}` : `r:${row.line}`, row, lines: [row.line], existing: e, matchedBy };
+    groups.push(g);
+    groupByLine.set(row.line, g);
+    if (e) groupByContact.set(e.id, g);
+    index(g, row.name, row.phone);
+    if (e) index(g, e.name, e.phone as string | null);
+    return g;
+  };
+  const fold = (g: Group, row: ImportRow) => {
+    fillBlanks(g.row as unknown as Record<string, unknown>, row);
+    g.lines.push(row.line);
+    index(g, row.name, row.phone);
+  };
+  const toExisting = (row: ImportRow, e: ExistingContact, matchedBy: string) => {
+    if (!e.id) return result(row.line, row.name, "skipped", "Already in Grove");
+    const already = groupByContact.get(e.id);
+    if (already) return fold(already, row);
+    newGroup(row, e as ExistingContact & { id: string }, matchedBy);
+  };
 
   rows.forEach((r, i) => {
     const line = i + 2;
-    if (Object.values(r).every((v) => !(v ?? "").trim())) return; // blank line
+    if (Object.values(r).every((v) => !(v ?? "").trim())) return result(line, "", "skipped", "Blank row");
 
     const parsed = rowSchema.safeParse({
       name: get(r, "name"),
@@ -409,20 +667,24 @@ export function planImport(args: {
       social: get(r, "social"),
       address: addressOf(r),
       source: get(r, "source"),
-      notes: notesOf(r),
+      notes: notesOf(r).slice(0, NOTES_MAX),
       siteUrl: get(r, "siteUrl"),
     });
     if (!parsed.success) {
-      plan.errors.push({ line, error: parsed.error.issues[0]?.message ?? "Check this row." });
-      return;
+      const issue = parsed.error.issues[0];
+      const field = issue?.path[0] ? FILL_LABELS[issue.path[0] as FillableField] ?? (issue.path[0] === "name" ? "Business name" : String(issue.path[0])) : "";
+      const msg = issue?.code === "too_big" ? `${field} is too long` : issue?.message ?? "Check this row.";
+      plan.errors.push({ line, error: msg });
+      return result(line, get(r, "name"), "failed", msg);
     }
     const v = parsed.data;
 
     const launchRaw = get(r, "launchDate");
     const launchDate = parseDay(launchRaw);
     if (launchRaw && !launchDate) {
-      plan.errors.push({ line, error: `Launch date "${launchRaw}" is not a date` });
-      return;
+      const msg = `Launch date "${launchRaw}" is not a date`;
+      plan.errors.push({ line, error: msg });
+      return result(line, v.name, "failed", msg);
     }
     // Values Grove cannot read are kept in the notes instead of being lost.
     const extraNotes: string[] = [];
@@ -455,8 +717,6 @@ export function planImport(args: {
     const mapped = stageRaw ? options.stageMap[stageRaw.toLowerCase()] : "";
     const stageId = mapped && validStage.has(mapped) ? mapped : options.defaultStageId;
 
-    const nameKey = normalizeName(v.name);
-    const phoneKey = normalizePhone(v.phone);
     const row: ImportRow = {
       line,
       name: v.name,
@@ -469,7 +729,7 @@ export function planImport(args: {
       social: v.social,
       address: v.address,
       source: v.source,
-      notes: extraNotes.length ? [v.notes, ...extraNotes].filter(Boolean).join("\n").slice(0, 10000) : v.notes,
+      notes: extraNotes.length ? [v.notes, ...extraNotes].filter(Boolean).join("\n").slice(0, NOTES_MAX) : v.notes,
       tier,
       siteUrl: v.siteUrl,
       launchDate,
@@ -481,41 +741,173 @@ export function planImport(args: {
       ownerId,
     };
 
-    const byNameHit = byName.get(nameKey);
-    const hit = byNameHit ?? (phoneKey.length >= 7 ? byPhone.get(phoneKey) : undefined);
-    if (hit) {
-      let filled: string[] = [];
-      if (options.fillDuplicates !== false) {
-        if (hit.kind === "file") {
-          filled = fillBlanks(hit.row as unknown as Record<string, unknown>, row, "notes");
-        } else if (hit.rec.id) {
-          const id = hit.rec.id;
-          const u = updates.get(id) ?? { id, name: hit.rec.name, patch: {}, addNotes: [], filled: [] };
-          const before = new Set(FILLABLE_FIELDS.filter((f) => !isBlank(hit.rec[f])));
-          const work: Record<string, unknown> = { ...hit.rec, addNotes: u.addNotes };
-          filled = fillBlanks(work, row, "addNotes");
-          for (const f of FILLABLE_FIELDS) if (!before.has(f) && !isBlank(work[f])) {
-            u.patch[f] = work[f] as string | number;
-            hit.rec[f] = work[f];
-          }
-          u.addNotes = work.addNotes as string[];
-          u.filled = [...new Set([...u.filled, ...filled])];
-          if (filled.length) updates.set(id, u);
-        }
-        // A phone filled in on a business also counts for later rows.
-        const ph = normalizePhone(hit.kind === "file" ? hit.row.phone : (hit.rec.phone as string | null));
-        if (ph.length >= 7 && !byPhone.has(ph)) byPhone.set(ph, hit);
-      }
-      plan.duplicates.push({ line, name: v.name, reason: byNameHit ? "Same business name" : "Same phone", filled });
+    const nameKey = looseName(v.name);
+    const phoneKey = normalizePhone(v.phone);
+    const decision = options.decisions[String(line)];
+
+    if (decision?.action === "skip") return result(line, v.name, "skipped", "You chose to skip this row");
+
+    // 1. The same business earlier in this file: combine into it.
+    const sameNameInFile = groupByName.get(nameKey);
+    if (sameNameInFile && decision?.action !== "create") return fold(sameNameInFile, row);
+    const samePhoneInFile = phoneKey.length >= 7 ? groupByPhone.get(phoneKey) : undefined;
+
+    // 2. Businesses already in Grove.
+    const nameHits = existingByName.get(nameKey) ?? [];
+    const phoneHits = phoneKey.length >= 7 ? existingByPhone.get(phoneKey) ?? [] : [];
+    const cands = [...new Set([...nameHits, ...phoneHits])];
+
+    let confident: { e: ExistingContact; by: string } | null = null;
+    let reason = "";
+    if (samePhoneInFile) reason = `Same phone as row ${samePhoneInFile.lines[0]}, different name`;
+    else if (cands.length > 1) reason = "Matches more than one business in Grove";
+    else if (cands.length === 1) {
+      const e = cands[0];
+      const named = nameHits.includes(e);
+      const phoned = phoneHits.includes(e);
+      const theirPhone = normalizePhone(e.phone);
+      if (named && phoned) confident = { e, by: "Same name and phone" };
+      else if (named && phoneKey.length >= 7 && theirPhone.length >= 7) reason = "Same name, different phone";
+      else if (named) confident = { e, by: "Same business name" };
+      else reason = "Same phone, different name";
+    }
+
+    if (!reason && !confident) {
+      newGroup(row, null, "");
       return;
     }
-    const t: Target = { kind: "file", row };
-    byName.set(nameKey, t);
-    if (phoneKey.length >= 7) byPhone.set(phoneKey, t);
-    plan.create.push(row);
+    if (decision?.action === "create") {
+      newGroup(row, null, "");
+      return;
+    }
+    if (confident) {
+      if (strategy === "skip" && !decision?.action) return result(line, v.name, "skipped", "Already in Grove (skipping existing businesses)");
+      return toExisting(row, confident.e, confident.by);
+    }
+
+    // A possible match: use the row's choice, or wait for one.
+    const target = decision?.targetId;
+    if (target?.startsWith("row:")) {
+      const g = groupByLine.get(Number(target.slice(4)));
+      if (g) return fold(g, row);
+    } else if (target && byId.has(target)) {
+      return toExisting(row, byId.get(target)!, "Chosen by you");
+    }
+    const candidates = [
+      ...(samePhoneInFile ? [{ id: `row:${samePhoneInFile.lines[0]}`, name: `${samePhoneInFile.row.name} (row ${samePhoneInFile.lines[0]} in this file)`, phone: samePhoneInFile.row.phone, address: samePhoneInFile.row.address }] : []),
+      ...cands.filter((e) => e.id).map((e) => ({ id: e.id!, name: e.name, phone: (e.phone as string | null) ?? null, address: (e.address as string | null) ?? null })),
+    ];
+    plan.ambiguous.push({ line, name: v.name, phone: v.phone, address: v.address, reason, candidates });
+    result(line, v.name, "skipped", `Needs review: ${reason}`, { needsReview: true });
   });
-  plan.updates = [...updates.values()];
+
+  // 3. What each group does.
+  for (const g of groups) {
+    const primary = g.lines[0];
+    const repeat = `Same business as row ${primary}; combined into it`;
+    for (const l of g.lines.slice(1)) result(l, g.row.name, "skipped", repeat);
+
+    if (!g.existing) {
+      if (g.lines.length > 1) g.row.combined = g.lines.slice(1);
+      plan.create.push(g.row);
+      result(primary, g.row.name, "created", "New business");
+      continue;
+    }
+
+    const e = g.existing;
+    const decision = options.decisions[String(primary)];
+    const chosen = decision?.action;
+    const action: LeadAction = chosen && chosen !== "skip" && chosen !== "create" ? chosen : STRATEGY_ACTION[strategy] === "skip" ? "merge" : STRATEGY_ACTION[strategy];
+    const picks = decision?.fields ?? {};
+    const patch: ImportUpdate["patch"] = {};
+    const filled: string[] = [];
+    const replaced: ImportUpdate["replaced"] = [];
+    const conflicts: FieldConflict[] = [];
+    const fills: MatchReview["fills"] = [];
+
+    for (const f of FILLABLE_FIELDS) {
+      const iv = g.row[f];
+      const ev = e[f];
+      if (isBlank(iv)) continue; // an empty cell never erases anything
+      if (isBlank(ev)) {
+        fills.push({ field: f, label: FILL_LABELS[f], imported: str(iv) });
+        if (action !== "keep" || picks[f] === "imported") {
+          patch[f] = iv as string | number;
+          filled.push(FILL_LABELS[f]);
+        }
+        continue;
+      }
+      if (sameValue(f, ev, iv)) continue;
+      const union = f === "social" && action === "merge" ? unionLines(str(ev), str(iv), 500) : null;
+      const pick = picks[f];
+      const use: FieldConflict["use"] = pick ?? (union ? "merged" : action === "replace" ? "imported" : "existing");
+      conflicts.push({ field: f, label: FILL_LABELS[f], existing: str(ev), imported: str(iv), use });
+      if (use === "imported" || (use === "merged" && union)) {
+        const to = use === "merged" ? union! : (iv as string | number);
+        patch[f] = to;
+        replaced.push({ label: FILL_LABELS[f], from: str(ev), to: str(to) });
+      }
+    }
+
+    const notesMode = decision?.notes ?? defaultNotesMode;
+    const n = mergeNotes(e.notes, g.row.notes, notesMode);
+
+    plan.reviews.push({
+      line: primary,
+      contactId: e.id,
+      existingName: e.name,
+      importedName: g.row.name,
+      matchedBy: g.matchedBy,
+      action,
+      conflicts,
+      fills,
+      notes: { mode: notesMode, existing: normalizeNotes(e.notes), imported: normalizeNotes(g.row.notes), result: n.change },
+      combined: g.lines.slice(1),
+    });
+
+    const changes = [...filled.map((l) => `filled ${l}`), ...replaced.map((x) => `replaced ${x.label}`), ...(n.change ? [`notes ${n.change}`] : [])];
+    if (!changes.length) {
+      result(primary, g.row.name, "unchanged", "Already in Grove, nothing new", { contactId: e.id });
+      continue;
+    }
+    plan.updates.push({
+      id: e.id,
+      name: e.name,
+      line: primary,
+      lines: g.lines,
+      patch,
+      ...(n.change ? { notes: n.notes ?? "" } : {}),
+      notesChange: n.change,
+      previousNotes: e.notes ?? null,
+      filled,
+      replaced,
+      expectedUpdatedAt: e.updatedAt ?? null,
+    });
+    const said = changes.join(", ");
+    result(primary, g.row.name, "updated", said.charAt(0).toUpperCase() + said.slice(1), { contactId: e.id });
+  }
+
+  plan.rows.sort((a, b) => a.line - b.line);
   return plan;
+}
+
+/** Counts per outcome. They always add up to rows.length. */
+export function countOutcomes(rows: RowResult[]): Record<RowOutcome, number> & { total: number; needsReview: number } {
+  const c = { created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, total: rows.length, needsReview: 0 };
+  for (const r of rows) {
+    c[r.outcome] += 1;
+    if (r.needsReview) c.needsReview += 1;
+  }
+  return c;
+}
+
+const csvSafe = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+
+/** A CSV with the original columns plus a "Grove error" column, for fixing failed rows and importing them again. */
+export function failedRowsCsv(headers: string[], rows: { values: string[]; error: string }[]): string {
+  const lines = [[...headers, "Grove error"].map(csvSafe).join(",")];
+  for (const r of rows) lines.push([...headers.map((_, i) => r.values[i] ?? ""), r.error].map(csvSafe).join(","));
+  return `${lines.join("\r\n")}\r\n`;
 }
 
 /**

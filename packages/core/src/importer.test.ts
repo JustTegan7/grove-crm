@@ -19,6 +19,9 @@ import {
   IMPORT_FIELDS,
   MULTI_FIELDS,
   importTemplateCsv,
+  countOutcomes,
+  failedRowsCsv,
+  type ExistingContact,
   type ImportOptions,
 } from "./importer";
 import { agencyTemplate, type IndustryTemplate } from "./templates";
@@ -153,12 +156,13 @@ describe("planImport", () => {
       ],
     });
     expect(plan.create.map((r) => r.name)).toEqual(["Barclay's Salon", "Client Co", "Hot Lead"]);
-    expect(plan.duplicates.map((d) => [d.line, d.reason])).toEqual([
-      [3, "Same business name"],
-      [4, "Same phone"],
-      [5, "Same business name"],
-      [6, "Same phone"],
-    ]);
+    const outcome = (l: number) => plan.rows.find((r) => r.line === l)!;
+    expect(outcome(3)).toMatchObject({ outcome: "skipped", reason: expect.stringMatching(/row 2/) }); // repeat in file
+    expect(outcome(4)).toMatchObject({ outcome: "skipped", needsReview: true }); // same phone, different name
+    expect(outcome(5)).toMatchObject({ outcome: "skipped", reason: "Already in Grove" }); // existing without an id
+    expect(outcome(6)).toMatchObject({ outcome: "skipped", needsReview: true });
+    expect(outcome(12)).toMatchObject({ outcome: "skipped", reason: "Blank row" });
+    expect(plan.rows).toHaveLength(11);
     expect(plan.errors.map((e) => e.line)).toEqual([7, 8, 9]);
     const client = plan.create[1];
     expect(client).toMatchObject({ stageId: byKey("client").id, createdOn: "2026-09-01", launchDate: "2026-09-15", tier: "Growth", line: 10 });
@@ -377,42 +381,184 @@ describe("address columns", () => {
   });
 });
 
-describe("duplicates fill in blanks", () => {
+describe("merging with businesses already in Grove", () => {
   const stage = { id: "00000000-0000-7000-8000-000000000001", key: "new", label: "New Lead", position: 0, color: "#000", group: "active", cadenceBehavior: "start", checkinDays: null, resurfaceDays: null, clearsTasks: false, isDefaultNew: true } as const;
   const headers = ["Business", "Phone", "Email", "Address", "Notes"];
-  const options = { mapping: ["name", "phone", "email", "address", "notes"] as ("name" | "phone" | "email" | "address" | "notes")[], defaultOwnerId: "u1", defaultStageId: stage.id, stageMap: {}, ownerMap: {} };
-  const existing = [{ id: "c1", name: "Moon Dragon Games", phone: "425-555-0100", email: "owner@moon.com", address: null, notes: "Met at the shop" }];
-  const run = (rows: Record<string, string>[], fill?: boolean) =>
-    planImport({ headers, rows, options: { ...options, fillDuplicates: fill }, stages: [stage], existing, today: "2026-12-05" });
+  const base: ImportOptions = { mapping: ["name", "phone", "email", "address", "notes"], defaultOwnerId: "u1", defaultStageId: stage.id, stageMap: {}, ownerMap: {} };
+  const existing = [
+    { id: "c1", name: "Moon Dragon Games", phone: "425-555-0100", email: "owner@moon.com", address: null, notes: "Met at the shop", updatedAt: "2026-12-01 10:00:00+00" },
+    { id: "c2", name: "Tata's Mexican", phone: "425-555-0200", email: null, address: "1 Main St", notes: null },
+  ];
+  const R = (Business: string, more: Partial<Record<string, string>> = {}) => ({ Business, Phone: "", Email: "", Address: "", Notes: "", ...more });
+  const run = (rows: Record<string, string>[], opts: Partial<ImportOptions> = {}, ex: ExistingContact[] = existing) =>
+    planImport({ headers, rows, options: { ...base, ...opts }, stages: [stage], existing: ex, today: "2026-12-20" });
+  const sumsUp = (plan: ReturnType<typeof run>, rows: number) => {
+    const c = countOutcomes(plan.rows);
+    expect(c.total).toBe(rows);
+    expect(c.created + c.updated + c.unchanged + c.skipped + c.failed).toBe(rows);
+    expect(new Set(plan.rows.map((r) => r.line)).size).toBe(rows);
+  };
 
-  it("fills only empty fields on the existing business and adds new notes", () => {
-    const plan = run([{ Business: "moon dragon games", Phone: "", Email: "new@moon.com", Address: "123 Main St, Everett, WA", Notes: "Owner is Sam" }]);
+  it("imports entirely new leads", () => {
+    const plan = run([R("A Shop"), R("B Shop", { Phone: "425-555-9999" })]);
+    expect(plan.create).toHaveLength(2);
+    expect(countOutcomes(plan.rows)).toMatchObject({ created: 2 });
+    sumsUp(plan, 2);
+  });
+
+  it("fills missing info on an existing lead by default and never touches owner or stage", () => {
+    const plan = run([R("moon dragon games", { Address: "123 Main St, Everett, WA", Notes: "Owner is Sam" })]);
     expect(plan.create).toHaveLength(0);
-    expect(plan.updates).toEqual([{ id: "c1", name: "Moon Dragon Games", patch: { address: "123 Main St, Everett, WA" }, addNotes: ["Owner is Sam"], filled: ["Address", "Notes"] }]);
-    expect(plan.duplicates[0]).toMatchObject({ reason: "Same business name", filled: ["Address", "Notes"] });
+    expect(plan.updates[0]).toMatchObject({ id: "c1", patch: { address: "123 Main St, Everett, WA" }, notesChange: "appended", notes: "Met at the shop\n\nOwner is Sam", expectedUpdatedAt: "2026-12-01 10:00:00+00" });
+    expect(Object.keys(plan.updates[0].patch)).not.toContain("ownerId");
+    expect(plan.rows[0]).toMatchObject({ outcome: "updated", contactId: "c1" });
   });
 
-  it("matches by phone, skips notes already there, and does nothing when switched off", () => {
-    const byPhone = run([{ Business: "Moon Dragon", Phone: "(425) 555-0100", Email: "", Address: "9 Elm", Notes: "Met at the shop" }]);
-    expect(byPhone.updates[0]).toMatchObject({ patch: { address: "9 Elm" }, addNotes: [], filled: ["Address"] });
-    expect(run([{ Business: "Moon Dragon Games", Phone: "", Email: "", Address: "9 Elm", Notes: "" }], false).updates).toEqual([]);
+  it("does not overwrite populated fields with empty imported values", () => {
+    const plan = run([R("Moon Dragon Games", { Email: "", Phone: "" })], { strategy: "preferImported" });
+    expect(plan.updates).toHaveLength(0);
+    expect(plan.rows[0].outcome).toBe("unchanged");
   });
 
-  it("a second duplicate does not refill what the first one filled", () => {
+  it("shows conflicts side by side, keeps Grove's value by default, and honors a field pick", () => {
+    const rows = [R("Moon Dragon Games", { Email: "new@moon.com" })];
+    const review = run(rows);
+    expect(review.reviews[0].conflicts).toEqual([{ field: "email", label: "Email", existing: "owner@moon.com", imported: "new@moon.com", use: "existing" }]);
+    expect(review.rows[0].outcome).toBe("unchanged");
+    const picked = run(rows, { decisions: { "2": { fields: { email: "imported" } } } });
+    expect(picked.updates[0].patch).toEqual({ email: "new@moon.com" });
+    expect(picked.updates[0].replaced).toEqual([{ label: "Email", from: "owner@moon.com", to: "new@moon.com" }]);
+  });
+
+  it("prefer imported replaces conflicts; a row choice overrides the import-wide strategy", () => {
+    const rows = [R("Moon Dragon Games", { Email: "new@moon.com", Address: "9 Elm" })];
+    expect(run(rows, { strategy: "preferImported" }).updates[0].patch).toEqual({ email: "new@moon.com", address: "9 Elm" });
+    expect(run(rows, { strategy: "preferImported", decisions: { "2": { action: "fill" } } }).updates[0].patch).toEqual({ address: "9 Elm" });
+    expect(run(rows, { decisions: { "2": { action: "keep" } } }).updates).toHaveLength(0);
+    expect(run(rows, { decisions: { "2": { action: "skip" } } }).rows[0]).toMatchObject({ outcome: "skipped" });
+  });
+
+  it("skip existing strategy leaves matches alone and still creates new leads", () => {
+    const plan = run([R("Moon Dragon Games", { Address: "9 Elm" }), R("Brand New")], { strategy: "skip" });
+    expect(plan.updates).toHaveLength(0);
+    expect(plan.create.map((r) => r.name)).toEqual(["Brand New"]);
+    expect(plan.rows[0]).toMatchObject({ outcome: "skipped" });
+  });
+
+  it("the older fillDuplicates switch still means skip when false", () => {
+    expect(run([R("Moon Dragon Games", { Address: "9 Elm" })], { fillDuplicates: false }).updates).toHaveLength(0);
+  });
+
+  it("matches names loosely: punctuation, & and LLC don't make a new business", () => {
+    const plan = run([R("Tatas Mexican LLC", { Email: "t@tatas.com" })]);
+    expect(plan.create).toHaveLength(0);
+    expect(plan.updates[0]).toMatchObject({ id: "c2", patch: { email: "t@tatas.com" } });
+  });
+
+  it("sends ambiguous matches to review instead of guessing", () => {
     const plan = run([
-      { Business: "Moon Dragon Games", Phone: "", Email: "", Address: "First St", Notes: "" },
-      { Business: "Moon Dragon Games", Phone: "", Email: "", Address: "Second St", Notes: "" },
+      R("Moon Dragon Cafe", { Phone: "(425) 555-0100" }), // same phone, different name
+      R("Tata's Mexican", { Phone: "425-555-0999" }), // same name, different phone
     ]);
-    expect(plan.updates[0]!.patch).toEqual({ address: "First St" });
-    expect(plan.duplicates[1]!.filled).toEqual([]);
+    expect(plan.ambiguous.map((a) => [a.line, a.reason])).toEqual([
+      [2, "Same phone, different name"],
+      [3, "Same name, different phone"],
+    ]);
+    expect(plan.ambiguous[0].candidates[0]).toMatchObject({ id: "c1", name: "Moon Dragon Games" });
+    expect(countOutcomes(plan.rows)).toMatchObject({ skipped: 2, needsReview: 2 });
+    const decided = run(
+      [R("Moon Dragon Cafe", { Phone: "(425) 555-0100", Address: "5 Pine" }), R("Tata's Mexican", { Phone: "425-555-0999" })],
+      { decisions: { "2": { targetId: "c1" }, "3": { action: "create" } } },
+    );
+    expect(decided.ambiguous).toHaveLength(0);
+    expect(decided.updates[0]).toMatchObject({ id: "c1", patch: { address: "5 Pine" } });
+    expect(decided.create.map((r) => r.name)).toEqual(["Tata's Mexican"]);
   });
 
-  it("a repeat row in the same file fills the new row it repeats", () => {
+  it("a name matching two businesses in Grove needs review", () => {
+    const twins = [...existing, { id: "c3", name: "Moon Dragon Games", phone: null }];
+    expect(run([R("Moon Dragon Games")], {}, twins).ambiguous[0].reason).toBe("Matches more than one business in Grove");
+  });
+
+  describe("notes", () => {
+    const multi = "Line one\nLine two\n\nAfter a blank line";
+    it("keeps multiline notes on new leads, with Windows line endings cleaned up", () => {
+      const plan = run([R("Fresh Co", { Notes: "Line one\r\nLine two\r\n\r\nAfter a blank line  " })]);
+      expect(plan.create[0].notes).toBe(multi);
+    });
+    it("appends, keeps or replaces on existing leads", () => {
+      const rows = [R("Moon Dragon Games", { Notes: multi })];
+      expect(run(rows).updates[0].notes).toBe(`Met at the shop\n\n${multi}`);
+      expect(run(rows, { notesMode: "keep" }).updates).toHaveLength(0);
+      expect(run(rows, { notesMode: "replace" }).updates[0]).toMatchObject({ notes: multi, notesChange: "replaced", previousNotes: "Met at the shop" });
+      expect(run(rows, { decisions: { "2": { notes: "keep" } } }).updates).toHaveLength(0);
+    });
+    it("fills empty notes whatever the mode, and empty imported notes never erase", () => {
+      expect(run([R("Tata's Mexican", { Notes: "Hi" })], { notesMode: "keep" }).updates[0]).toMatchObject({ notes: "Hi", notesChange: "filled" });
+      expect(run([R("Moon Dragon Games", { Notes: "" })], { notesMode: "replace" }).updates).toHaveLength(0);
+    });
+    it("does not add the same notes twice on a reimport, even after Grove saved them with \\r\\n", () => {
+      const after = [{ ...existing[0], notes: `Met at the shop\r\n\r\n${multi.replace(/\n/g, "\r\n")}` }];
+      expect(run([R("Moon Dragon Games", { Notes: multi })], {}, after).rows[0].outcome).toBe("unchanged");
+    });
+    it("a short note is not mistaken for part of a longer line", () => {
+      const ex = [{ ...existing[0], notes: "Called back Tuesday" }];
+      expect(run([R("Moon Dragon Games", { Notes: "Called" })], {}, ex).updates[0].notes).toBe("Called back Tuesday\n\nCalled");
+    });
+    it("notes columns are guessed as notes even when they mention another field", () => {
+      expect(guessMapping(["Business", "Phone", "Phone notes", "Last Contact Notes", "Instagram notes"])).toEqual(["name", "phone", "notes", "notes", "notes"]);
+    });
+    it("very long notes are cut, not a failed row", () => {
+      const plan = run([R("Long Notes Co", { Notes: "x".repeat(12000) })]);
+      expect(plan.create[0].notes).toHaveLength(10000);
+    });
+  });
+
+  it("combines duplicate rows in the same file into one business, keeping differing values in notes", () => {
     const plan = run([
-      { Business: "Next Level", Phone: "", Email: "", Address: "", Notes: "" },
-      { Business: "Next Level", Phone: "425-555-0199", Email: "nl@games.com", Address: "", Notes: "" },
+      R("Next Level", { Phone: "425-555-0199" }),
+      R("Next Level", { Phone: "425-555-0111", Email: "nl@games.com", Notes: "Ask for Jo" }),
     ]);
     expect(plan.create).toHaveLength(1);
-    expect(plan.create[0]).toMatchObject({ phone: "425-555-0199", email: "nl@games.com" });
+    expect(plan.create[0]).toMatchObject({ phone: "425-555-0199", email: "nl@games.com", combined: [3] });
+    expect(plan.create[0].notes).toContain("From row 3, Phone: 425-555-0111");
+    expect(plan.create[0].notes).toContain("Ask for Jo");
+    expect(plan.rows.map((r) => r.outcome)).toEqual(["created", "skipped"]);
+  });
+
+  it("two rows for one existing business make one update", () => {
+    const plan = run([R("Moon Dragon Games", { Address: "First St" }), R("Moon Dragon Games", { Address: "Second St", Notes: "Second" })]);
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.updates[0]).toMatchObject({ patch: { address: "First St" }, lines: [2, 3] });
+    expect(plan.rows.map((r) => r.outcome)).toEqual(["updated", "skipped"]);
+  });
+
+  it("reimporting the same file after it landed changes nothing", () => {
+    const first = run([R("Fresh Co", { Phone: "425-555-7777", Notes: "Multi\nline" }), R("Moon Dragon Games", { Address: "7 Oak" })]);
+    const landed: ExistingContact[] = [
+      { ...existing[0], address: "7 Oak" },
+      existing[1],
+      { id: "c9", name: first.create[0].name, phone: first.create[0].phone, notes: first.create[0].notes },
+    ];
+    const again = run([R("Fresh Co", { Phone: "425-555-7777", Notes: "Multi\nline" }), R("Moon Dragon Games", { Address: "7 Oak" })], {}, landed);
+    expect(again.create).toHaveLength(0);
+    expect(again.updates).toHaveLength(0);
+    expect(countOutcomes(again.rows)).toMatchObject({ unchanged: 2, total: 2 });
+  });
+
+  it("invalid rows fail on their own and every row reconciles", () => {
+    const plan = run([R("Good"), R("", { Phone: "1" }), R("Bad Email", { Email: "nope" }), R("Moon Dragon Games", { Address: "3 Fir" }), R("Moon Dragon Games"), R("")]);
+    expect(countOutcomes(plan.rows)).toEqual({ created: 1, updated: 1, unchanged: 0, skipped: 2, failed: 2, total: 6, needsReview: 0 });
+    expect(plan.rows.find((r) => r.line === 4)!.reason).toBe("Check the email");
+    sumsUp(plan, 6);
+  });
+
+  it("blank imported cells are blank, not conflicts", () => {
+    const plan = run([R("Moon Dragon Games", { Phone: "", Email: "" })]);
+    expect(plan.reviews[0].conflicts).toEqual([]);
+  });
+
+  it("failed rows export with their original values and the error", () => {
+    expect(failedRowsCsv(["Business", "Notes"], [{ values: ["Bad, Inc", "a\nb"], error: "Check the email" }])).toBe('Business,Notes,Grove error\r\n"Bad, Inc","a\nb",Check the email\r\n');
   });
 });

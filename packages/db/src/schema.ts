@@ -103,6 +103,8 @@ export const workspaces = pgTable("workspaces", {
   autoEmail: boolean("auto_email").notNull().default(false),
   // Added under every follow-up email: opt-out line and mailing address. Merge fields allowed.
   emailFooter: text("email_footer"),
+  // Set while a CSV import is writing, so two imports in the same workspace never run at once. Cleared when it ends.
+  importStartedAt: timestamp("import_started_at", { withTimezone: true }),
   ...stamps,
 });
 
