@@ -1,0 +1,1 @@
+ALTER TABLE "workspaces" ADD COLUMN IF NOT EXISTS "import_started_at" timestamp with time zone;

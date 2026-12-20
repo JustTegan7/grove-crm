@@ -9,8 +9,11 @@ import {
   Button,
   Card,
   Group,
+  Pagination,
   Paper,
+  Radio,
   ScrollArea,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
@@ -26,53 +29,56 @@ import {
   IMPORT_FIELDS,
   IMPORT_FIELD_GROUPS,
   IMPORT_MAX_BYTES,
+  LEAD_ACTION_LABELS,
+  MERGE_STRATEGIES,
+  MERGE_STRATEGY_LABELS,
   MULTI_FIELDS,
+  NOTES_MODES,
+  NOTES_MODE_LABELS,
+  ROW_OUTCOME_LABELS,
+  failedRowsCsv,
   importTemplateCsv,
+  type FillableField,
   type ImportField,
+  type LeadAction,
+  type MergeStrategy,
+  type NotesMode,
+  type RowDecision,
 } from "@grove/core";
 import { analyzeImportAction, importContactsAction, previewImportAction } from "../../app/(app)/import/actions";
 import { IconCheck, IconDownload, IconFile, IconUpload, IconX } from "./Icons";
 
 type Opt = { id: string; label: string; isDefaultNew?: boolean };
 type Member = { id: string; name: string };
-
-type Analysis = { headers: string[]; mapping: ImportField[]; samples: string[][]; sensitive: string[]; rowCount: number };
-type Preview = {
-  counts: { create: number; duplicates: number; filled: number; errors: number; followUps: number };
-  sample: {
-    line: number;
-    name: string;
-    contactName: string | null;
-    contactRole: string | null;
-    phone: string | null;
-    email: string | null;
-    stage: string;
-    owner: string;
-    tier: string | null;
-    createdOn: string;
-    followUpOn: string | null;
-  }[];
-  duplicates: { line: number; name: string; reason: string; filled: string[] }[];
-  errors: { line: number; error: string }[];
-  stageValues: { value: string; stageId: string }[];
-  ownerValues: { value: string; memberId: string }[];
-};
-type Done = { created: number; filled: number; duplicates: number; errors: number; message: string };
+type Data<T> = T extends { ok: true; data: infer D } ? D : never;
+type Analysis = Data<Awaited<ReturnType<typeof analyzeImportAction>>>;
+type Preview = Data<Awaited<ReturnType<typeof previewImportAction>>>;
+type Done = Data<Awaited<ReturnType<typeof importContactsAction>>>;
+type Review = Preview["reviews"][number];
 
 const FIELD = Object.fromEntries(IMPORT_FIELDS.map((f) => [f.key, f])) as Record<ImportField, (typeof IMPORT_FIELDS)[number]>;
 const DEFAULT = "__default";
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const PAGE = 20;
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-/** Downloads a blank sheet with every Grove column, made in the browser. */
-function downloadTemplate() {
-  const url = URL.createObjectURL(new Blob([importTemplateCsv()], { type: "text/csv" }));
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = "grove-import-template.csv";
+  a.download = name;
   a.click();
   URL.revokeObjectURL(url);
 }
 
+/** Downloads a blank sheet with every Grove column, made in the browser. */
+const downloadTemplate = () => download("grove-import-template.csv", importTemplateCsv());
+
+/** The rows that failed, with their original cells and a "Grove error" column, ready to fix and import again. */
+function downloadFailed(headers: string[], failures: { values: string[]; error: string }[]) {
+  download("grove-import-failed-rows.csv", failedRowsCsv(headers, failures));
+}
+
+// Steps: 0 Upload, 1 Match columns, 2 Check rows, 3 Existing businesses, 4 Confirm, then results.
 export function ImportWizard({ meId, stages, members }: { meId: string; stages: Opt[]; members: Member[] }) {
   const [file, setFile] = useState<File | null>(null);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -81,30 +87,37 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
   const [stageId, setStageId] = useState(stages.find((s) => s.isDefaultNew)?.id ?? stages[0]?.id ?? "");
   const [stageMap, setStageMap] = useState<Record<string, string>>({});
   const [ownerMap, setOwnerMap] = useState<Record<string, string>>({});
+  const [strategy, setStrategy] = useState<MergeStrategy>("review");
+  const [notesMode, setNotesMode] = useState<NotesMode>("append");
+  const [decisions, setDecisions] = useState<Record<string, RowDecision>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [done, setDone] = useState<Done | null>(null);
-  const [fillDupes, setFillDupes] = useState(true);
   const [error, setError] = useState("");
   const [step, setStep] = useState(0);
+  const [onlyConflicts, setOnlyConflicts] = useState(true);
+  const [page, setPage] = useState(1);
   const [pending, start] = useTransition();
 
   const stageOptions = stages.map((s) => ({ value: s.id, label: s.label }));
   const memberOptions = members.map((m) => ({ value: m.id, label: m.name }));
 
-  const form = (extra?: object) => {
-    const f = new FormData();
-    if (file) f.set("file", file);
-    if (extra) f.set("options", JSON.stringify(extra));
-    return f;
-  };
-  const options = (maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }, fill = fillDupes) => ({
-    fillDuplicates: fill,
+  type Overrides = Partial<{ stageMap: Record<string, string>; ownerMap: Record<string, string>; strategy: MergeStrategy; notesMode: NotesMode; decisions: Record<string, RowDecision> }>;
+  const options = (o: Overrides = {}) => ({
     mapping,
     defaultOwnerId: ownerId,
     defaultStageId: stageId,
-    stageMap: maps?.stageMap ?? stageMap,
-    ownerMap: maps?.ownerMap ?? ownerMap,
+    stageMap: o.stageMap ?? stageMap,
+    ownerMap: o.ownerMap ?? ownerMap,
+    strategy: o.strategy ?? strategy,
+    notesMode: o.notesMode ?? notesMode,
+    decisions: o.decisions ?? decisions,
   });
+  const form = (extra: object) => {
+    const f = new FormData();
+    if (file) f.set("file", file);
+    f.set("options", JSON.stringify(extra));
+    return f;
+  };
 
   function reset() {
     setFile(null);
@@ -112,6 +125,7 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
     setMapping([]);
     setStageMap({});
     setOwnerMap({});
+    setDecisions({});
     setPreview(null);
     setDone(null);
     setError("");
@@ -135,10 +149,11 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
     });
   }
 
-  /** Any change to the matching throws away the dry run, so the review always matches the choices. */
+  /** Any change to the column matching throws away the dry run and row choices, so the review always matches. */
   function change(fn: () => void) {
     fn();
     setPreview(null);
+    setDecisions({});
     setError("");
   }
 
@@ -152,15 +167,16 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
     });
   }
 
-  function runPreview(maps?: { stageMap?: Record<string, string>; ownerMap?: Record<string, string> }, fill?: boolean) {
+  /** Runs the dry run with the current choices and moves to `next` when it works. */
+  function runPreview(o: Overrides = {}, next?: number) {
     setError("");
     start(async () => {
-      const res = await previewImportAction(form(options(maps, fill)));
+      const res = await previewImportAction(form(options(o)));
       if (!res.ok) return setError(res.error);
       setPreview(res.data);
       setStageMap(Object.fromEntries(res.data.stageValues.map((v) => [v.value.toLowerCase(), v.stageId])));
       setOwnerMap(Object.fromEntries(res.data.ownerValues.map((v) => [v.value.toLowerCase(), v.memberId])));
-      setStep(2);
+      if (next !== undefined) setStep(next);
     });
   }
 
@@ -170,9 +186,17 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
       const res = await importContactsAction(form(options()));
       if (!res.ok) return setError(res.error);
       setDone(res.data);
-      setStep(3);
+      setStep(5);
     });
   }
+
+  const decide = (line: number, patch: Partial<RowDecision> | null) =>
+    setDecisions((d) => {
+      const next = { ...d };
+      if (patch === null) delete next[String(line)];
+      else next[String(line)] = { ...next[String(line)], ...patch };
+      return next;
+    });
 
   // Field picker: grouped, searchable, and marks fields another column already uses.
   const fieldData = useMemo(
@@ -188,6 +212,12 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
   const hasName = mapping.includes("name");
   const skipped = mapping.filter((m) => m === "skip").length;
 
+  // Possible matches still waiting for a choice.
+  const ambiguousOpen = (preview?.ambiguous ?? []).filter((a) => !decisions[String(a.line)]?.action && !decisions[String(a.line)]?.targetId);
+  const reviews = (preview?.reviews ?? []).filter((r) => !onlyConflicts || r.conflicts.length > 0);
+  const pageCount = Math.max(1, Math.ceil(reviews.length / PAGE));
+  const shown = reviews.slice((Math.min(page, pageCount) - 1) * PAGE, Math.min(page, pageCount) * PAGE);
+
   const errorAlert = error ? (
     <Alert color="red" variant="light" title="Something needs a fix" role="alert" mt="md">
       {error}
@@ -201,12 +231,12 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
         onStepClick={(s) => {
           // Only steps already reached can be revisited, and never after the import ran.
           if (done || pending) return;
-          if (s === 0 || (s === 1 && analysis) || (s === 2 && preview)) setStep(s);
+          if (s === 0 || (s === 1 && analysis) || (s >= 2 && preview && s <= step)) setStep(s);
         }}
         allowNextStepsSelect={false}
         size="sm"
         iconSize={32}
-        // Step descriptions hide on phones so the three steps fit on one line.
+        // Step descriptions hide on phones so the steps fit on one line.
         classNames={{ stepDescription: "hidden sm:block" }}
       >
         <Stepper.Step label="Upload" description="Your .csv file">
@@ -357,33 +387,32 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                 </Text>
                 <Group gap="xs">
                   <Button variant="default" onClick={() => setStep(0)} disabled={pending}>Back</Button>
-                  <Button onClick={() => runPreview()} disabled={!hasName} loading={pending}>Preview import</Button>
+                  <Button onClick={() => runPreview({}, 2)} disabled={!hasName} loading={pending}>Check rows</Button>
                 </Group>
               </Group>
             </Stack>
           )}
         </Stepper.Step>
 
-        <Stepper.Step label="Review" description="Dry run, nothing saved">
+        <Stepper.Step label="Check rows" description="Errors and possible matches">
           {preview && (
             <Stack gap="md" mt="lg">
               <div>
-                <Title order={2} size="h4">Check the dry run</Title>
-                <Text size="sm" c="dimmed">Nothing is saved yet. Change anything below and the numbers update.</Text>
+                <Title order={2} size="h4">Check the rows</Title>
+                <Text size="sm" c="dimmed">Nothing is saved yet. Every row is counted once.</Text>
               </div>
-
               <SimpleGrid cols={{ base: 2, sm: 5 }} spacing="sm">
-                <Stat label="Will create" value={preview.counts.create} />
-                <Stat label="Duplicates" value={preview.counts.duplicates} />
-                <Stat label="Will get missing info" value={preview.counts.filled} />
-                <Stat label="Rows with errors" value={preview.counts.errors} tone={preview.counts.errors ? "warn" : undefined} />
-                <Stat label="Follow-up reminders" value={preview.counts.followUps} />
+                <Stat label="Rows in file" value={preview.counts.total} />
+                <Stat label="New businesses" value={preview.counts.created} />
+                <Stat label="Already in Grove" value={preview.counts.matches} />
+                <Stat label="Need your choice" value={ambiguousOpen.length} tone={ambiguousOpen.length ? "warn" : undefined} />
+                <Stat label="Rows with errors" value={preview.counts.failed} tone={preview.counts.failed ? "warn" : undefined} />
               </SimpleGrid>
 
               {preview.stageValues.length > 0 && (
                 <ValueMap
                   title="Match your stage values"
-                  hint="Values we could not match use the default stage."
+                  hint="Values we could not match use the default stage. Stages only apply to new businesses."
                   values={preview.stageValues.map((v) => ({ value: v.value, picked: v.stageId }))}
                   current={stageMap}
                   options={stageOptions}
@@ -400,7 +429,7 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
               {preview.ownerValues.length > 0 && (
                 <ValueMap
                   title="Match your Assigned to values"
-                  hint="Names or emails we could not match go to the default owner."
+                  hint="Names or emails we could not match go to the default owner. Owners only apply to new businesses."
                   values={preview.ownerValues.map((v) => ({ value: v.value, picked: v.memberId }))}
                   current={ownerMap}
                   options={memberOptions}
@@ -414,49 +443,162 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                 />
               )}
 
-              {preview.counts.duplicates > 0 && (
-                <Switch
-                  checked={fillDupes}
-                  disabled={pending}
-                  label="Fill in missing info on businesses already in Grove"
-                  description="Duplicates add only what is empty, like email, address or contact role, and add new notes. Nothing already there is changed."
-                  onChange={(e) => {
-                    const next = e.currentTarget.checked;
-                    setFillDupes(next);
-                    runPreview(undefined, next);
-                  }}
-                />
+              {preview.ambiguous.length > 0 && (
+                <Paper withBorder p="sm">
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+                    <div>
+                      <Text size="sm" fw={700}>Possible matches</Text>
+                      <Text size="xs" c="dimmed">These rows look like a business already in Grove, but not clearly enough to merge on their own.</Text>
+                    </div>
+                    <Group gap="xs">
+                      <Button size="xs" variant="default" disabled={pending} onClick={() => preview.ambiguous.forEach((a) => !decisions[String(a.line)] && decide(a.line, { action: "skip" }))}>Skip the rest</Button>
+                      <Button size="xs" variant="default" disabled={pending} onClick={() => preview.ambiguous.forEach((a) => !decisions[String(a.line)] && decide(a.line, { action: "create" }))}>Add the rest as new</Button>
+                    </Group>
+                  </Group>
+                  <Stack gap="xs" mt="sm">
+                    {preview.ambiguous.map((a) => {
+                      const d = decisions[String(a.line)];
+                      const value = d?.targetId ? `t:${d.targetId}` : d?.action ?? null;
+                      return (
+                        <Group key={a.line} justify="space-between" wrap="wrap" gap="xs" p="xs" style={{ borderTop: "1px solid var(--border)" }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <Text size="sm" fw={700}>Row {a.line}: {a.name}</Text>
+                            <Text size="xs" c="dimmed">{[a.reason, a.phone, a.address].filter(Boolean).join(" · ")}</Text>
+                          </div>
+                          <Select
+                            w={300}
+                            aria-label={`What to do with row ${a.line}`}
+                            placeholder="Choose..."
+                            value={value}
+                            disabled={pending}
+                            data={[
+                              ...a.candidates.map((c) => ({ value: `t:${c.id}`, label: `Same as ${c.name}${c.phone ? ` (${c.phone})` : ""}` })),
+                              { value: "create", label: "Different business: add as new" },
+                              { value: "skip", label: "Skip this row" },
+                            ]}
+                            onChange={(v) => {
+                              if (!v) return decide(a.line, null);
+                              setDecisions((all) => ({ ...all, [String(a.line)]: v.startsWith("t:") ? { targetId: v.slice(2) } : { action: v as LeadAction } }));
+                            }}
+                          />
+                        </Group>
+                      );
+                    })}
+                  </Stack>
+                </Paper>
               )}
-              {(preview.errors.length > 0 || preview.duplicates.length > 0) && (
+
+              {preview.counts.failed > 0 && (
                 <Accordion variant="separated" radius="md">
-                  {preview.errors.length > 0 && (
-                    <Accordion.Item value="errors">
-                      <Accordion.Control>Rows with errors ({preview.counts.errors})</Accordion.Control>
-                      <Accordion.Panel>
-                        <Stack gap={4}>
-                          {preview.errors.map((e) => <Text key={e.line} size="sm" c="dimmed">Row {e.line}: {e.error}</Text>)}
-                          {preview.counts.errors > preview.errors.length && <Text size="xs" c="dimmed">Showing the first {preview.errors.length}.</Text>}
-                        </Stack>
-                      </Accordion.Panel>
-                    </Accordion.Item>
-                  )}
-                  {preview.duplicates.length > 0 && (
-                    <Accordion.Item value="dupes">
-                      <Accordion.Control>Duplicates ({preview.counts.duplicates})</Accordion.Control>
-                      <Accordion.Panel>
-                        <Stack gap={4}>
-                          {preview.duplicates.map((d) => (
-                            <Text key={d.line} size="sm" c="dimmed">
-                              Row {d.line}: {d.name} ({d.reason.toLowerCase()}){d.filled.length > 0 && <Text span c="teal" fw={600}> adds {d.filled.join(", ").toLowerCase()}</Text>}
-                            </Text>
-                          ))}
-                          {preview.counts.duplicates > preview.duplicates.length && <Text size="xs" c="dimmed">Showing the first {preview.duplicates.length}.</Text>}
-                        </Stack>
-                      </Accordion.Panel>
-                    </Accordion.Item>
-                  )}
+                  <Accordion.Item value="errors">
+                    <Accordion.Control>Rows with errors ({preview.counts.failed})</Accordion.Control>
+                    <Accordion.Panel>
+                      <Stack gap={4}>
+                        {preview.issues.filter((r) => r.outcome === "failed").map((e) => <Text key={e.line} size="sm" c="dimmed">Row {e.line}{e.name ? ` (${e.name})` : ""}: {e.reason}</Text>)}
+                        <Group mt="xs">
+                          <Button size="xs" variant="light" leftSection={<IconDownload />} onClick={() => downloadFailed(preview.headers, preview.failures)}>Download rows with errors</Button>
+                        </Group>
+                        <Text size="xs" c="dimmed">Fix them in the file and import it again. The rest are not held up.</Text>
+                      </Stack>
+                    </Accordion.Panel>
+                  </Accordion.Item>
                 </Accordion>
               )}
+
+              {errorAlert}
+              <Group justify="space-between" mt="xs">
+                <Text size="sm" c="dimmed">{ambiguousOpen.length ? `Choose what to do with ${plural(ambiguousOpen.length, "possible match", "possible matches")} first.` : ""}</Text>
+                <Group gap="xs">
+                  <Button variant="default" onClick={() => setStep(1)} disabled={pending}>Back to columns</Button>
+                  <Button disabled={ambiguousOpen.length > 0} loading={pending} onClick={() => runPreview({}, 3)}>Continue</Button>
+                </Group>
+              </Group>
+            </Stack>
+          )}
+        </Stepper.Step>
+
+        <Stepper.Step label="Existing" description="Merge with what's in Grove">
+          {preview && (
+            <Stack gap="md" mt="lg">
+              <div>
+                <Title order={2} size="h4">Businesses already in Grove</Title>
+                <Text size="sm" c="dimmed">
+                  {preview.counts.matches
+                    ? `${plural(preview.counts.matches, "business", "businesses")} in this file ${preview.counts.matches === 1 ? "is" : "are"} already in Grove. ${plural(preview.counts.conflicts, "has", "have")} values that differ.`
+                    : "None of these businesses are in Grove yet, so there is nothing to merge."}{" "}
+                  Owner, stage, follow-ups, tasks and history on existing businesses are never changed by an import.
+                </Text>
+              </div>
+
+              {preview.counts.matches > 0 && (
+                <>
+                  <Radio.Group
+                    label="For every match"
+                    value={strategy}
+                    onChange={(v) => {
+                      setStrategy(v as MergeStrategy);
+                      runPreview({ strategy: v as MergeStrategy });
+                    }}
+                  >
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt="xs">
+                      {MERGE_STRATEGIES.map((s) => (
+                        <Paper key={s} withBorder p="sm">
+                          <Radio value={s} disabled={pending} label={MERGE_STRATEGY_LABELS[s].label} description={MERGE_STRATEGY_LABELS[s].hint} />
+                        </Paper>
+                      ))}
+                    </SimpleGrid>
+                  </Radio.Group>
+
+                  {strategy !== "skip" && (
+                    <Select
+                      label="Notes on businesses already in Grove"
+                      description="Line breaks are kept. Notes already there are never added twice. Empty notes in the file never erase anything."
+                      maw={420}
+                      data={NOTES_MODES.map((m) => ({ value: m, label: NOTES_MODE_LABELS[m] }))}
+                      value={notesMode}
+                      disabled={pending}
+                      onChange={(v) => {
+                        if (!v) return;
+                        setNotesMode(v as NotesMode);
+                        runPreview({ notesMode: v as NotesMode });
+                      }}
+                    />
+                  )}
+
+                  {strategy !== "skip" && (
+                    <Stack gap="sm">
+                      <Group justify="space-between">
+                        <Switch label="Only show businesses with different values" checked={onlyConflicts} onChange={(e) => { setOnlyConflicts(e.currentTarget.checked); setPage(1); }} />
+                        {pageCount > 1 && <Pagination size="sm" total={pageCount} value={Math.min(page, pageCount)} onChange={setPage} />}
+                      </Group>
+                      {shown.length === 0 && <Text size="sm" c="dimmed">No differences to review. Missing info is filled in automatically.</Text>}
+                      {shown.map((r) => (
+                        <MatchCard key={r.line} review={r} decision={decisions[String(r.line)]} disabled={pending} onDecide={(p) => decide(r.line, p)} />
+                      ))}
+                      {preview.counts.matches > preview.reviews.length && <Text size="xs" c="dimmed">Showing {preview.reviews.length} of {preview.counts.matches}. The rest follow the choice above.</Text>}
+                    </Stack>
+                  )}
+                </>
+              )}
+
+              {errorAlert}
+              <Group justify="flex-end" gap="xs">
+                <Button variant="default" onClick={() => setStep(2)} disabled={pending}>Back</Button>
+                <Button loading={pending} onClick={() => runPreview({}, 4)}>Preview changes</Button>
+              </Group>
+            </Stack>
+          )}
+        </Stepper.Step>
+
+        <Stepper.Step label="Confirm" description="Last look">
+          {preview && (
+            <Stack gap="md" mt="lg">
+              <div>
+                <Title order={2} size="h4">Ready to import</Title>
+                <Text size="sm" c="dimmed">This is exactly what will happen. Every row in the file has one result.</Text>
+              </div>
+              <Outcomes counts={preview.counts} />
+              {preview.counts.followUps > 0 && <Text size="sm" c="dimmed">{plural(preview.counts.followUps, "follow-up reminder", "follow-up reminders")} will be added from the Next follow-up column.</Text>}
 
               {preview.sample.length > 0 && (
                 <Paper withBorder radius="md" style={{ overflow: "hidden" }}>
@@ -465,7 +607,7 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                       <Table.Thead>
                         <Table.Tr>
                           <Table.Th>Row</Table.Th>
-                          <Table.Th>Business</Table.Th>
+                          <Table.Th>New business</Table.Th>
                           <Table.Th>Contact</Table.Th>
                           <Table.Th>Role</Table.Th>
                           <Table.Th>Phone</Table.Th>
@@ -494,19 +636,21 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
                       </Table.Tbody>
                     </Table>
                   </ScrollArea>
-                  {preview.counts.create > preview.sample.length && (
+                  {preview.counts.created > preview.sample.length && (
                     <Text size="xs" c="dimmed" px="sm" py={6} style={{ borderTop: "1px solid var(--border)" }}>
-                      Showing the first {preview.sample.length} of {preview.counts.create}.
+                      Showing the first {preview.sample.length} of {preview.counts.created}.
                     </Text>
                   )}
                 </Paper>
               )}
 
+              <IssueList issues={preview.issues} total={preview.counts.skipped + preview.counts.failed} />
+
               {errorAlert}
               <Group justify="flex-end" gap="xs">
-                <Button variant="default" onClick={() => setStep(1)} disabled={pending}>Back to columns</Button>
-                <Button onClick={runImport} loading={pending} disabled={preview.counts.create === 0 && preview.counts.filled === 0}>
-                  {preview.counts.create === 0 ? `Fill in ${plural(preview.counts.filled, "business", "businesses")}` : `Import ${plural(preview.counts.create, "business", "businesses")}`}
+                <Button variant="default" onClick={() => setStep(3)} disabled={pending}>Back</Button>
+                <Button onClick={runImport} loading={pending} disabled={preview.counts.created + preview.counts.updated === 0 || preview.counts.needsReview > 0}>
+                  {`Import: ${preview.counts.created} new, ${preview.counts.updated} updated`}
                 </Button>
               </Group>
             </Stack>
@@ -515,22 +659,175 @@ export function ImportWizard({ meId, stages, members }: { meId: string; stages: 
 
         <Stepper.Completed>
           {done && (
-            <Card padding="xl" mt="lg" ta="center">
-              <ThemeIcon size={56} radius="xl" mx="auto"><IconCheck /></ThemeIcon>
-              <Title order={2} size="h3" mt="md">{done.message}</Title>
-              <Text c="dimmed" mt={4}>
-                {plural(done.duplicates, "duplicate", "duplicates")} skipped, {plural(done.errors, "row", "rows")} with errors left out.
-              </Text>
-              <Group justify="center" gap="xs" mt="lg">
-                <Button component={Link} href="/businesses">See Businesses</Button>
-                <Button component={Link} href="/today" variant="light">Go to Today</Button>
-                <Button variant="subtle" onClick={reset}>Import another file</Button>
-              </Group>
+            <Card padding="xl" mt="lg">
+              <Stack gap="md">
+                <Group gap="sm">
+                  <ThemeIcon size={44} radius="xl" color={done.counts.failed ? "orange" : undefined}>{done.counts.failed ? <IconX /> : <IconCheck />}</ThemeIcon>
+                  <div>
+                    <Title order={2} size="h3">{done.counts.failed ? "Import finished with some failed rows" : "Import finished"}</Title>
+                    <Text c="dimmed" size="sm">{done.message}</Text>
+                  </div>
+                </Group>
+                <Outcomes counts={done.counts} />
+                {done.counts.failed > 0 && (
+                  <Alert color="orange" variant="light" title={`${plural(done.counts.failed, "row", "rows")} did not import`}>
+                    Download them with the reason on each row, fix them, and import that file. Everything else is saved.
+                    <Group mt="sm">
+                      <Button size="xs" variant="light" leftSection={<IconDownload />} onClick={() => downloadFailed(done.headers, done.failures)}>Download failed rows</Button>
+                    </Group>
+                  </Alert>
+                )}
+                <IssueList issues={done.rows.filter((r) => r.outcome === "skipped" || r.outcome === "failed")} total={done.counts.skipped + done.counts.failed} />
+                <Group gap="xs">
+                  <Button component={Link} href="/businesses">See Businesses</Button>
+                  <Button component={Link} href="/today" variant="light">Go to Today</Button>
+                  <Button variant="subtle" onClick={reset}>Import another file</Button>
+                </Group>
+              </Stack>
             </Card>
           )}
         </Stepper.Completed>
       </Stepper>
     </div>
+  );
+}
+
+/** The six numbers, with the sum spelled out so it is easy to trust. */
+function Outcomes({ counts }: { counts: { total: number; created: number; updated: number; unchanged: number; skipped: number; failed: number } }) {
+  return (
+    <Stack gap={6}>
+      <SimpleGrid cols={{ base: 2, sm: 6 }} spacing="sm">
+        <Stat label="Rows processed" value={counts.total} />
+        <Stat label={ROW_OUTCOME_LABELS.created} value={counts.created} />
+        <Stat label={ROW_OUTCOME_LABELS.updated} value={counts.updated} />
+        <Stat label={ROW_OUTCOME_LABELS.unchanged} value={counts.unchanged} />
+        <Stat label={ROW_OUTCOME_LABELS.skipped} value={counts.skipped} />
+        <Stat label={ROW_OUTCOME_LABELS.failed} value={counts.failed} tone={counts.failed ? "warn" : undefined} />
+      </SimpleGrid>
+      <Text size="xs" c="dimmed">
+        {counts.created} + {counts.updated} + {counts.unchanged} + {counts.skipped} + {counts.failed} = {counts.total} rows
+      </Text>
+    </Stack>
+  );
+}
+
+function IssueList({ issues, total }: { issues: { line: number; name: string; outcome: string; reason: string }[]; total: number }) {
+  if (!issues.length) return null;
+  return (
+    <Accordion variant="separated" radius="md">
+      <Accordion.Item value="issues">
+        <Accordion.Control>Skipped and failed rows ({total})</Accordion.Control>
+        <Accordion.Panel>
+          <Stack gap={4}>
+            {issues.map((r) => (
+              <Text key={r.line} size="sm" c={r.outcome === "failed" ? "var(--overdue)" : "dimmed"}>
+                Row {r.line}{r.name ? ` (${r.name})` : ""}: {r.reason}
+              </Text>
+            ))}
+            {total > issues.length && <Text size="xs" c="dimmed">Showing the first {issues.length}.</Text>}
+          </Stack>
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+}
+
+const ROW_ACTIONS: LeadAction[] = ["merge", "fill", "replace", "keep", "skip", "create"];
+
+/** One business already in Grove: its values and the file's side by side, with a choice per field. */
+function MatchCard({ review: r, decision, disabled, onDecide }: { review: Review; decision?: RowDecision; disabled: boolean; onDecide: (p: Partial<RowDecision> | null) => void }) {
+  const action = decision?.action ?? DEFAULT;
+  const notes = decision?.notes ?? DEFAULT;
+  const skipped = decision?.action === "skip" || decision?.action === "create";
+  const pickOf = (f: FillableField, fallback: string) => decision?.fields?.[f] ?? fallback;
+  return (
+    <Paper withBorder p="sm">
+      <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <Text fw={700} size="sm">
+            Row {r.line}: {r.importedName}
+            {r.importedName !== r.existingName && <Text span c="dimmed" fw={500}> (in Grove as {r.existingName})</Text>}
+          </Text>
+          <Text size="xs" c="dimmed">
+            {r.matchedBy}
+            {r.combined.length > 0 && ` · also rows ${r.combined.join(", ")}`}
+            {r.fills.length > 0 && ` · fills ${r.fills.map((f) => f.label.toLowerCase()).join(", ")}`}
+          </Text>
+        </div>
+        <Group gap="xs">
+          <Select
+            w={230}
+            size="xs"
+            aria-label={`What to do with ${r.importedName}`}
+            data={[{ value: DEFAULT, label: "Use the choice above" }, ...ROW_ACTIONS.map((a) => ({ value: a, label: LEAD_ACTION_LABELS[a] }))]}
+            value={action}
+            disabled={disabled}
+            onChange={(v) => v && onDecide({ action: v === DEFAULT ? undefined : (v as LeadAction) })}
+          />
+          <Select
+            w={210}
+            size="xs"
+            aria-label={`Notes for ${r.importedName}`}
+            data={[{ value: DEFAULT, label: "Notes: use the choice above" }, ...NOTES_MODES.map((m) => ({ value: m, label: NOTES_MODE_LABELS[m] }))]}
+            value={notes}
+            disabled={disabled || skipped}
+            onChange={(v) => v && onDecide({ notes: v === DEFAULT ? undefined : (v as NotesMode) })}
+          />
+        </Group>
+      </Group>
+      {!skipped && r.conflicts.length > 0 && (
+        <ScrollArea type="auto" mt="xs">
+          <Table verticalSpacing={4} fz="sm" miw={560}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Field</Table.Th>
+                <Table.Th>In Grove</Table.Th>
+                <Table.Th>In your file</Table.Th>
+                <Table.Th>Keep</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {r.conflicts.map((c) => {
+                const fallback = decision?.action === "replace" ? "imported" : decision?.action === "fill" || decision?.action === "keep" ? "existing" : c.use;
+                const value = pickOf(c.field, fallback);
+                return (
+                  <Table.Tr key={c.field}>
+                    <Table.Td fw={600}>{c.label}</Table.Td>
+                    <Table.Td style={{ whiteSpace: "pre-wrap" }}>{c.existing}</Table.Td>
+                    <Table.Td style={{ whiteSpace: "pre-wrap" }}>{c.imported}</Table.Td>
+                    <Table.Td>
+                      <SegmentedControl
+                        size="xs"
+                        disabled={disabled}
+                        value={value === "merged" ? "merged" : value}
+                        onChange={(v) => onDecide({ fields: { ...decision?.fields, [c.field]: v === "merged" ? undefined : (v as "existing" | "imported") } })}
+                        data={[
+                          { value: "existing", label: "Grove" },
+                          { value: "imported", label: "File" },
+                          ...(c.use === "merged" ? [{ value: "merged", label: "Both" }] : []),
+                        ]}
+                      />
+                    </Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </Table.Tbody>
+          </Table>
+        </ScrollArea>
+      )}
+      {!skipped && r.notes.imported && r.notes.existing && r.notes.imported !== r.notes.existing && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt="xs">
+          <div>
+            <Text size="xs" fw={700}>Notes in Grove</Text>
+            <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap" }}>{r.notes.existing}</Text>
+          </div>
+          <div>
+            <Text size="xs" fw={700}>Notes in your file</Text>
+            <Text size="xs" c="dimmed" style={{ whiteSpace: "pre-wrap" }}>{r.notes.imported}</Text>
+          </div>
+        </SimpleGrid>
+      )}
+    </Paper>
   );
 }
 
