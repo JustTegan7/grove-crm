@@ -24,6 +24,7 @@ const taskCols = {
   completedBy: tasks.completedBy,
   blockedReason: tasks.blockedReason,
   workflowStepKey: tasks.workflowStepKey,
+  commitment: sql<boolean>`exists(select 1 from meeting_commitments mc where mc.task_id = ${tasks.id} and mc.deleted_at is null)`,
   // "demo" or "live" when finishing this workflow step needs a link.
   needsUrl: sql<"demo" | "live" | null>`(select s->>'requiresUrl' from workflow_runs r, jsonb_array_elements(r.definition->'steps') s where r.id = ${tasks.workflowRunId} and s->>'key' = ${tasks.workflowStepKey} limit 1)`,
   contactId: tasks.contactId,
@@ -46,6 +47,8 @@ export type TaskRow = {
   completedBy: string | null;
   blockedReason: string | null;
   workflowStepKey: string | null;
+  /** Created from a meeting commitment. */
+  commitment: boolean;
   needsUrl: "demo" | "live" | null;
   contactId: string | null;
   contactName: string | null;

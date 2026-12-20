@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { NavLink } from "@mantine/core";
-import { IconBiz, IconChart, IconClock, IconMap, IconPipeline, IconPlus, IconTasks, IconTeam, IconTemplate, IconToday, IconUpload } from "./Icons";
+import { IconBiz, IconChart, IconGear, IconMap, IconPipeline, IconPlus, IconTasks, IconToday } from "./Icons";
+import { SETTINGS_GROUPS, SETTINGS_ROUTES } from "./settingsGroups";
 
 const ITEMS = [
   { href: "/today", label: "Today", Icon: IconToday },
@@ -38,35 +39,26 @@ export function SideNav({ badge }: { badge: number }) {
   );
 }
 
-/** Setup pages for owners and managers, shown as a labeled section so they are easy to find. */
-export const WORKSPACE_ITEMS = [
-  { href: "/import", label: "Import from CSV", description: "Bring in a spreadsheet", Icon: IconUpload },
-  { href: "/cadence", label: "Follow-up cadence", description: "When reminders come up", Icon: IconClock },
-  { href: "/workflow", label: "Fulfillment workflow", description: "Demo to launch steps", Icon: IconTasks },
-  { href: "/templates", label: "Message templates", description: "Texts and emails", Icon: IconTemplate },
-  { href: "/team", label: "Team and waitlist", description: "People and visibility", Icon: IconTeam },
-];
-
+/** Workspace Settings for owners and managers: one collapsible section, closed unless you are on a settings page. */
 export function WorkspaceNav() {
   const path = usePathname();
+  const inSettings = SETTINGS_ROUTES.some((r) => isOn(path, r));
   return (
-    <nav aria-label="Workspace" className="mt-6 space-y-1">
-      <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-muted">Workspace</p>
-      {WORKSPACE_ITEMS.map(({ href, label, description, Icon }) => (
-        <NavLink
-          key={href}
-          component={Link}
-          href={href}
-          label={label}
-          description={description}
-          leftSection={<Icon />}
-          active={isOn(path, href)}
-          aria-current={isOn(path, href) ? "page" : undefined}
-          variant="light"
-          fw={600}
-          style={{ borderRadius: "var(--radius-sm)" }}
-        />
-      ))}
+    <nav aria-label="Workspace Settings" className="mt-6">
+      <NavLink
+        label="Workspace Settings"
+        leftSection={<IconGear />}
+        defaultOpened={inSettings}
+        childrenOffset={12}
+        fw={600}
+        style={{ borderRadius: "var(--radius-sm)" }}
+      >
+        <NavLink component={Link} href="/settings" label="All settings" active={path === "/settings"} variant="light" style={{ borderRadius: "var(--radius-sm)" }} />
+        {SETTINGS_GROUPS.map(({ key, label }) => {
+          const href = `/settings/${key}`;
+          return <NavLink key={key} component={Link} href={href} label={label} active={path === href} aria-current={path === href ? "page" : undefined} variant="light" style={{ borderRadius: "var(--radius-sm)" }} />;
+        })}
+      </NavLink>
     </nav>
   );
 }

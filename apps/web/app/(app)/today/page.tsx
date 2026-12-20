@@ -2,14 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { after } from "next/server";
 import { listNewReplies, maybeCheckMyReplies } from "../../../lib/services/replies";
-import { AutoEmailSwitch } from "../../../components/app/AutoEmail";
-import { workspaceAutoEmail } from "../../../lib/services/autoEmail";
-import { addDays } from "@grove/core";
+import { addDays, planToday, type TodayGroup } from "@grove/core";
 import { canSeeAll, getCtx } from "../../../lib/services/ctx";
 import { listOpenTasks } from "../../../lib/services/tasks";
-import { listUnclaimed, stageCounts } from "../../../lib/services/contacts";
+import { listUnclaimed } from "../../../lib/services/contacts";
 import { ClaimButton } from "../../../components/app/ClaimButton";
-import { loadMembers, loadStages } from "../../../lib/services/workspace";
+import { loadMembers } from "../../../lib/services/workspace";
 import { listMessageTemplates } from "../../../lib/services/messages";
 import { toTaskView } from "../../../lib/views";
 import { TaskRow } from "../../../components/app/TaskRow";
@@ -21,6 +19,23 @@ function greeting(tz: string) {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
+/** Task groups in priority order. Unclaimed leads and replies sit above these. */
+const SECTIONS: { group: Exclude<TodayGroup, "later">; label: string; hint?: string; tone: string }[] = [
+  { group: "overdue", label: "Overdue", tone: "text-overdue" },
+  { group: "today", label: "Due today", tone: "text-fg" },
+  { group: "build", label: "Build work", hint: "Demos and client work coming due this week.", tone: "text-muted" },
+  { group: "blocked", label: "Blocked", hint: "Waiting on someone or something. Unblock when it clears.", tone: "text-muted" },
+  { group: "commitments", label: "Meeting commitments", hint: "Promised at the weekly meeting.", tone: "text-muted" },
+];
+
+function summary(now: number, attention: number, blocked: number) {
+  const parts: string[] = [];
+  if (attention) parts.push(`${attention} ${attention === 1 ? "needs" : "need"} a response`);
+  if (now) parts.push(`${now} ${now === 1 ? "task" : "tasks"} to do now`);
+  if (blocked) parts.push(`${blocked} blocked`);
+  return parts.length ? parts.join(", ") + "." : "Nothing waiting on you.";
+}
+
 export default async function TodayPage({ searchParams }: { searchParams: Promise<{ who?: string }> }) {
   const ctx = await getCtx();
   const { who } = await searchParams;
@@ -28,25 +43,21 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const mine = !everyone || who !== "all";
   // Look for new lead replies after the page is sent, so Today never waits on Gmail.
   after(() => maybeCheckMyReplies(ctx));
-  const [open, members, stages, counts, templates, newReplies, autoOn, unclaimed] = await Promise.all([
+  const [open, members, templates, newReplies, unclaimed] = await Promise.all([
     listOpenTasks(ctx, { mine, until: addDays(ctx.today, 7) }),
     loadMembers(ctx.workspace.id),
-    loadStages(ctx.workspace.id),
-    stageCounts(ctx),
     listMessageTemplates(ctx),
     listNewReplies(ctx, mine),
-    workspaceAutoEmail(ctx),
     listUnclaimed(ctx),
   ]);
   const source = { templates, company: ctx.workspace.name, sender: ctx.name, footer: ctx.workspace.emailFooter };
   const views = open.map((t) => toTaskView(t, members, source));
-  const overdue = views.filter((t) => t.dueDate < ctx.today);
-  const dueToday = views.filter((t) => t.dueDate === ctx.today);
-  const soon = views.filter((t) => t.dueDate > ctx.today);
-  const total = counts.reduce((a, c) => a + c.count, 0);
+  const plan = planToday(views, ctx.today);
+  const nowCount = plan.overdue.length + plan.today.length;
+  const attention = unclaimed.length + newReplies.length;
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[1fr_280px]">
+    <div className="mx-auto max-w-3xl">
       <div>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -56,6 +67,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             <h1 className="text-3xl font-bold">
               {greeting(ctx.workspace.timezone)}, {ctx.name.split(" ")[0]}
             </h1>
+            <p className="mt-1 text-sm text-muted">{summary(nowCount, attention, plan.blocked.length)}</p>
           </div>
           {everyone && <div className="flex rounded-lg bg-surface-2 p-1 text-sm font-semibold" role="group" aria-label="Whose tasks">
             <Link href="/today" className={`rounded-md px-3 py-1 ${mine ? "bg-surface shadow-sm" : "text-muted"}`} aria-current={mine ? "true" : undefined}>
@@ -109,87 +121,41 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           </section>
         )}
 
-        {overdue.length + dueToday.length === 0 ? (
+        {nowCount + attention === 0 && (
           <div className="card mt-8 p-10 text-center">
             <p className="font-display text-2xl font-bold">You are all clear.</p>
             <p className="mt-2 text-sm text-muted">Nothing due today. Add a lead or enjoy the quiet.</p>
           </div>
-        ) : (
-          <>
-            {overdue.length > 0 && (
-              <section className="mt-8" aria-labelledby="h-overdue">
-                <h2 id="h-overdue" className="mb-3 text-sm font-bold uppercase tracking-wider text-overdue">
-                  Overdue · {overdue.length}
-                </h2>
-                <ul className="space-y-2">
-                  {overdue.map((t) => (
-                    <TaskRow key={t.id} task={t} today={ctx.today} />
-                  ))}
-                </ul>
-              </section>
-            )}
-            {dueToday.length > 0 && (
-              <section className="mt-8" aria-labelledby="h-today">
-                <h2 id="h-today" className="mb-3 text-sm font-bold uppercase tracking-wider text-muted">
-                  Due today · {dueToday.length}
-                </h2>
-                <ul className="space-y-2">
-                  {dueToday.map((t) => (
-                    <TaskRow key={t.id} task={t} today={ctx.today} />
-                  ))}
-                </ul>
-              </section>
-            )}
-          </>
         )}
 
-        {soon.length > 0 && (
+        {SECTIONS.map(({ group, label, hint, tone }) =>
+          plan[group].length > 0 ? (
+            <section key={group} className="mt-8" aria-labelledby={`h-${group}`}>
+              <h2 id={`h-${group}`} className={`text-sm font-bold uppercase tracking-wider ${tone}`}>
+                {label} · {plan[group].length}
+              </h2>
+              {hint && <p className="mb-3 text-xs text-muted">{hint}</p>}
+              <ul className={`space-y-2 ${hint ? "" : "mt-3"}`}>
+                {plan[group].map((t) => (
+                  <TaskRow key={t.id} task={t} today={ctx.today} showOwner={!mine} />
+                ))}
+              </ul>
+            </section>
+          ) : null,
+        )}
+
+        {plan.later.length > 0 && (
           <details className="mt-8">
-            <summary className="cursor-pointer text-sm font-bold uppercase tracking-wider text-muted">Coming up · {soon.length}</summary>
+            <summary className="cursor-pointer text-sm font-bold uppercase tracking-wider text-muted">Coming up this week · {plan.later.length}</summary>
             <ul className="mt-3 space-y-2">
-              {soon.map((t) => (
-                <TaskRow key={t.id} task={t} today={ctx.today} />
+              {plan.later.map((t) => (
+                <TaskRow key={t.id} task={t} today={ctx.today} showOwner={!mine} />
               ))}
             </ul>
           </details>
         )}
+        <p className="mt-10 px-1 text-xs text-muted">Tip: press N anywhere to add a lead.</p>
       </div>
-
-      <aside className="space-y-4">
-        {autoOn != null && (ctx.role === "owner" || ctx.role === "manager") && (
-          <div className="card p-5">
-            <h2 className="mb-3 font-bold">Automation</h2>
-            <AutoEmailSwitch on={autoOn} />
-          </div>
-        )}
-        <div className="card p-5">
-          <h2 className="font-bold">Your grove</h2>
-          <p className="text-sm text-muted">
-            {total} {total === 1 ? "business" : "businesses"}
-          </p>
-          {total > 0 && (
-            <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-              {stages.map((s) => {
-                const n = counts.find((c) => c.stageId === s.id)?.count ?? 0;
-                return n ? <div key={s.id} style={{ width: `${(n / total) * 100}%`, background: s.color }} /> : null;
-              })}
-            </div>
-          )}
-          <ul className="mt-3 space-y-1 text-sm">
-            {stages.map((s) => (
-              <li key={s.id} className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
-                <span className="flex-1 text-muted">{s.label}</span>
-                <span className="font-semibold">{counts.find((c) => c.stageId === s.id)?.count ?? 0}</span>
-              </li>
-            ))}
-          </ul>
-          <Link href="/pipeline" className="btn btn-soft btn-sm mt-4 w-full">
-            Open pipeline
-          </Link>
-        </div>
-        <p className="px-1 text-xs text-muted">Tip: press N anywhere to add a lead.</p>
-      </aside>
     </div>
   );
 }

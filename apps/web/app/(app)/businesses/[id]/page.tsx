@@ -14,7 +14,8 @@ import { TaskRow } from "../../../../components/app/TaskRow";
 import { ChannelIcon } from "../../../../components/app/Icons";
 import { FilesBox } from "../../../../components/app/FilesBox";
 import { listFiles } from "../../../../lib/services/files";
-import { addDays } from "@grove/core";
+import { addDays, journey } from "@grove/core";
+import { JourneyBar } from "../../../../components/app/JourneyBar";
 import { getRunView } from "../../../../lib/services/workflows";
 import { WorkflowPanel } from "../../../../components/app/WorkflowPanel";
 
@@ -41,6 +42,16 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
   const stage = stages.find((s) => s.id === c.stageId);
   const nextStepId = openTasks.find((t) => t.kind === "followup")?.cadenceStepId;
   const owner = members.find((m) => m.id === c.ownerId);
+  const run = workflow.run;
+  const marks = journey({ stageGroup: stage?.group ?? "active", stageLabel: stage?.label ?? "", run: run ? { status: run.status, phases: run.phases } : null });
+  const allSteps = run?.phases.flatMap((p) => p.steps) ?? [];
+  const stepsCounted = allSteps.filter((x) => x.status !== "skipped");
+  const stepsDone = stepsCounted.filter((x) => x.status === "done").length;
+  const next = openTasks.find((t) => !t.blockedReason);
+  const nextOwner = next ? members.find((m) => m.id === next.ownerId) : undefined;
+  const blocked = openTasks.filter((t) => t.blockedReason);
+  const addOnLabels = run?.addOnLabels ?? workflow.addOns.filter((a) => c.addOns.includes(a.key)).map((a) => a.label);
+  const dateLabel = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
   return (
     <div className="space-y-6">
@@ -57,12 +68,40 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
               </span>
             )}
             {c.tier && <span className="pill bg-accent text-accent-fg">{c.tier}</span>}
+            {addOnLabels.map((a) => <span key={a} className="pill bg-surface-2 text-muted">+ {a}</span>)}
             <span className="ml-auto">
               <ContactAutoEmailSwitch id={c.id} on={c.autoEmail} workspaceOn={autoOn ?? false} hasEmail={Boolean(c.email?.trim())} />
             </span>
           </div>
           <p className="mt-1 text-sm text-muted">
-            {[c.niche, c.source && `Found via ${c.source}`, owner && `Owner: ${owner.name}`].filter(Boolean).join(" · ")}
+            {owner && <>Owner <span className="font-semibold text-fg">{owner.name}</span>{c.niche || c.source ? " · " : ""}</>}
+            {[c.niche, c.source && `Found via ${c.source}`].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        <JourneyBar marks={marks} parked={stage?.group === "parked" ? stage.label : undefined} />
+        <div className="grid gap-2 text-sm sm:grid-cols-2">
+          <p>
+            <span className="block text-xs font-bold uppercase tracking-wider text-muted">Next</span>
+            {next ? (
+              <>
+                <span className="font-semibold">{next.title}</span>
+                <span className="text-muted"> · {dateLabel(next.dueDate)}{nextOwner ? ` · ${nextOwner.name}` : ""}</span>
+              </>
+            ) : (
+              <span className="text-muted">Nothing scheduled</span>
+            )}
+          </p>
+          <p>
+            <span className="block text-xs font-bold uppercase tracking-wider text-muted">Blockers</span>
+            {blocked.length ? (
+              blocked.map((t) => (
+                <span key={t.id} className="block text-overdue">
+                  {t.title}: {t.blockedReason}
+                </span>
+              ))
+            ) : (
+              <span className="text-muted">None</span>
+            )}
           </p>
         </div>
         <ProfileActions
@@ -107,7 +146,7 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
             </section>
           )}
           <section className="card p-5" aria-labelledby="h-next">
-            <h2 id="h-next" className="mb-3 font-bold">Next up</h2>
+            <h2 id="h-next" className="mb-3 font-bold">Tasks</h2>
             {openTasks.length ? (
               <ul className="space-y-2">
                 {openTasks.map((t) => (
@@ -124,52 +163,8 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
             )}
           </section>
 
-          {c.cadenceActive && c.cadenceStartedOn && (
-            <section className="card p-5" aria-labelledby="h-plan">
-              <h2 id="h-plan" className="mb-3 font-bold">Follow-up plan</h2>
-              <ol className="space-y-2 text-sm">
-                {steps.map((s) => {
-                  const done = c.cadenceDone.includes(s.id);
-                  const next = s.id === nextStepId;
-                  return (
-                    <li key={s.id} className={`flex items-center gap-3 ${done ? "text-muted line-through" : ""}`}>
-                      <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${done ? "bg-primary text-primary-fg" : next ? "border-2 border-primary" : "border border-line"}`}>
-                        {done ? "✓" : ""}
-                      </span>
-                      <ChannelIcon channel={s.channel} />
-                      <span className="flex-1 font-semibold">Day {s.day} {s.channel}</span>
-                      <span className="text-xs text-muted">
-                        {new Date(addDays(c.cadenceStartedOn!, s.day - 1) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-          )}
-
-          <WorkflowPanel
-            contactId={c.id}
-            run={workflow.run}
-            available={workflow.available}
-            members={members.map((m) => ({ id: m.id, name: m.name }))}
-            canManage={ctx.role !== "salesperson"}
-            canAssign={ctx.role !== "salesperson"}
-          />
-
-          <FilesBox
-            contactId={c.id}
-            files={files.map((f) => ({
-              id: f.id,
-              name: f.name,
-              contentType: f.contentType,
-              size: f.size,
-              date: f.createdAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: ctx.workspace.timezone }),
-            }))}
-          />
-
           <section className="card space-y-4 p-5" aria-labelledby="h-activity">
-            <h2 id="h-activity" className="font-bold">Activity</h2>
+            <h2 id="h-activity" className="font-bold">Communication and activity</h2>
             <LogBox contactId={c.id} />
             <ol className="space-y-3 border-l border-line pl-4">
               {history.map((a) => {
@@ -191,6 +186,76 @@ export default async function BusinessPage({ params }: { params: Promise<{ id: s
             </ol>
           </section>
         </div>
+      </div>
+
+      <div className="space-y-3">
+        <details className="group" open={!run}>
+          <summary className="card flex cursor-pointer items-center justify-between gap-3 p-4 font-bold">
+            <span>Fulfillment checklist</span>
+            <span className="text-sm font-normal text-muted">
+              {run ? `${stepsDone} of ${stepsCounted.length} steps done${run.packageLabel ? ` · ${run.packageLabel}` : ""}` : workflow.available ? "Not started" : "No workflow"}
+            </span>
+          </summary>
+          <div className="mt-3">
+            <WorkflowPanel
+              contactId={c.id}
+              run={workflow.run}
+              available={workflow.available}
+              members={members.map((m) => ({ id: m.id, name: m.name }))}
+              canManage={ctx.role !== "salesperson"}
+              canAssign={ctx.role !== "salesperson"}
+            />
+          </div>
+        </details>
+        {c.cadenceActive && c.cadenceStartedOn && (
+          <details className="group">
+            <summary className="card flex cursor-pointer items-center justify-between gap-3 p-4 font-bold">
+              <span>Follow-up plan</span>
+              <span className="text-sm font-normal text-muted">{c.cadenceDone.length} of {steps.length} done</span>
+            </summary>
+            <div className="mt-3">
+              <section className="card p-5" aria-labelledby="h-plan">
+                <h2 id="h-plan" className="mb-3 font-bold">Follow-up plan</h2>
+                <ol className="space-y-2 text-sm">
+                  {steps.map((s) => {
+                    const done = c.cadenceDone.includes(s.id);
+                    const isNext = s.id === nextStepId;
+                    return (
+                      <li key={s.id} className={`flex items-center gap-3 ${done ? "text-muted line-through" : ""}`}>
+                        <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${done ? "bg-primary text-primary-fg" : isNext ? "border-2 border-primary" : "border border-line"}`}>
+                          {done ? "✓" : ""}
+                        </span>
+                        <ChannelIcon channel={s.channel} />
+                        <span className="flex-1 font-semibold">Day {s.day} {s.channel}</span>
+                        <span className="text-xs text-muted">
+                          {new Date(addDays(c.cadenceStartedOn!, s.day - 1) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            </div>
+          </details>
+        )}
+        <details className="group">
+          <summary className="card flex cursor-pointer items-center justify-between gap-3 p-4 font-bold">
+            <span>Files</span>
+            <span className="text-sm font-normal text-muted">{files.length}</span>
+          </summary>
+          <div className="mt-3">
+            <FilesBox
+              contactId={c.id}
+              files={files.map((f) => ({
+                id: f.id,
+                name: f.name,
+                contentType: f.contentType,
+                size: f.size,
+                date: f.createdAt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: ctx.workspace.timezone }),
+              }))}
+            />
+          </div>
+        </details>
       </div>
     </div>
   );

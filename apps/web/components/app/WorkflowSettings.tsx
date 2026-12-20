@@ -21,7 +21,7 @@ function newKey(label: string, taken: string[]) {
 
 function OptionList({ title, hint, items, onChange, addLabel }: { title: string; hint: string; items: Option[]; onChange: (v: Option[]) => void; addLabel: string }) {
   return (
-    <section className="card space-y-3 p-5" aria-label={title}>
+    <section id={title.toLowerCase().replace(/[^a-z]+/g, "-")} className="card scroll-mt-20 space-y-3 p-5" aria-label={title}>
       <div>
         <h2 className="font-bold">{title}</h2>
         <p className="text-sm text-muted">{hint}</p>

@@ -29,6 +29,7 @@ export function toTaskView(t: TaskRow, members: Member[], source?: MessageSource
     needsUrl: t.needsUrl,
     blockedReason: t.blockedReason,
     workflow: Boolean(t.workflowStepKey),
+    commitment: Boolean(t.commitment),
     owner: m ? { name: m.name, color: m.color } : undefined,
     message: tpl && source ? fillTemplate(tpl, { business: t.contactName ?? "", contactName: t.contactPerson, owner: source.sender, company: source.company, footer: source.footer }) : undefined,
   };
