@@ -7,7 +7,8 @@ import { ActionIcon, Avatar, Menu, Text, UnstyledButton } from "@mantine/core";
 import { authClient } from "../../lib/auth-client";
 import { useToggleTheme } from "../Providers";
 import { GroveLogo, GroveMark } from "../Logo";
-import { BottomTabs, SideNav, WORKSPACE_ITEMS, WorkspaceNav } from "./Nav";
+import { BottomTabs, SideNav, WorkspaceNav } from "./Nav";
+import { SETTINGS_GROUPS } from "./settingsGroups";
 import { NewLeadDialog, ReminderDialog, type MemberOpt } from "./Dialogs";
 import { CommandPalette, type PaletteBiz } from "./CommandPalette";
 import { IconBell, IconChart, IconLogout, IconMail, IconPlus, IconSun } from "./Icons";
@@ -113,9 +114,9 @@ export function Shell({
               {canImport && (
                 <>
                   <Menu.Divider />
-                  <Menu.Label>Workspace</Menu.Label>
-                  {WORKSPACE_ITEMS.map(({ href, label, Icon }) => (
-                    <Menu.Item key={href} component={Link} href={href} leftSection={<Icon />}>{label}</Menu.Item>
+                  <Menu.Label>Workspace Settings</Menu.Label>
+                  {SETTINGS_GROUPS.map(({ key, label, Icon }) => (
+                    <Menu.Item key={key} component={Link} href={`/settings/${key}`} leftSection={<Icon />}>{label}</Menu.Item>
                   ))}
                 </>
               )}

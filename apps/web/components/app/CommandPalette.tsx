@@ -82,6 +82,8 @@ export function CommandPalette({
       { id: "a-theme", section: "Actions", label: "Switch theme", run: onTheme },
       ...(canImport
         ? [
+            { id: "a-settings", section: "Actions" as const, label: "Workspace Settings", run: go("/settings") },
+            { id: "a-workflow", section: "Actions" as const, label: "Fulfillment workflow", run: go("/workflow") },
             { id: "a-import", section: "Actions" as const, label: "Import from CSV", run: go("/import") },
             { id: "a-cadence", section: "Actions" as const, label: "Follow-up cadence", run: go("/cadence") },
             { id: "a-templates", section: "Actions" as const, label: "Message templates", run: go("/templates") },

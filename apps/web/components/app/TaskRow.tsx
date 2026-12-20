@@ -28,6 +28,8 @@ export type TaskView = {
   blockedReason?: string | null;
   /** Part of a fulfillment workflow, so it cannot be deleted like a reminder. */
   workflow?: boolean;
+  /** Created from a meeting commitment. */
+  commitment?: boolean;
 };
 
 export function DuePill({ due, today }: { due: string; today: string }) {
@@ -36,7 +38,7 @@ export function DuePill({ due, today }: { due: string; today: string }) {
   return <span className={`pill ${cls}`}>{dueLabel(due, today)}</span>;
 }
 
-export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; today: string; showBusiness?: boolean }) {
+export function TaskRow({ task, today, showBusiness = true, showOwner = false }: { task: TaskView; today: string; showBusiness?: boolean; showOwner?: boolean }) {
   const { act, pending } = useAct();
   const toast = useToast();
   // The row slides out while completing. Keyed to the task's state so an Undo
@@ -72,6 +74,8 @@ export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; 
           <p className={`text-sm font-semibold ${task.done ? "text-muted line-through" : ""}`}>{task.title}</p>
           {!task.done && <DuePill due={task.dueDate} today={today} />}
           {!task.done && task.blockedReason && <span className="pill bg-overdue/15 text-overdue" title={task.blockedReason}>Blocked</span>}
+          {!task.done && task.workflow && <span className="pill bg-surface-2 text-muted">Build</span>}
+          {!task.done && task.commitment && <span className="pill bg-surface-2 text-muted">Commitment</span>}
         </div>
         {!task.done && task.blockedReason && <p className="mt-0.5 text-xs text-overdue">Blocked: {task.blockedReason}</p>}
         {askUrl && !task.done && (
@@ -135,6 +139,7 @@ export function TaskRow({ task, today, showBusiness = true }: { task: TaskView; 
             {task.owner.name.slice(0, 1)}
           </span>
         )}
+        {task.owner && showOwner && <span className="hidden max-w-24 truncate text-xs text-muted sm:inline">{task.owner.name.split(" ")[0]}</span>}
         {!task.done && task.message && (
           <button
             type="button"
